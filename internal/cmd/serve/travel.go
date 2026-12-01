@@ -223,8 +223,8 @@ func parseAllow(list []string) ([]netip.Prefix, error) {
 // travelScreen lays out the travel node's OLED screen:
 //
 //	18:52:07    33.8 C     clock and temperature
-//	wifi Phone             the uplink, inverted while it is not joined
-//	web 10.81.0.1          where the page is
+//	wifi Phone      72%    the uplink and its signal, inverted while it is not joined
+//	web 10.81.0.1   3 dev  where the page is, and the devices on the LAN
 //	hy2-home      203ms    the tunnel, inverted when it is down or in portal
 func travelScreen(now time.Time, st travel.State, t *tunnel.Snapshot, temp string) *image.Gray {
 	img := blankScreen()
@@ -234,14 +234,14 @@ func travelScreen(now time.Time, st travel.State, t *tunnel.Snapshot, temp strin
 
 	switch st.Mode {
 	case travel.ModeUplink:
-		oledText(img, shift, 1, "wifi "+st.Uplink.Connection, false)
+		oledText(img, shift, 1, spread("wifi "+st.Uplink.Connection, fmt.Sprintf("%d%%", st.Signal)), st.Weak)
 	case travel.ModeSetup:
 		oledText(img, shift, 1, "SETUP WIFI", true)
 	default:
 		oledText(img, shift, 1, "searching wifi", true)
 	}
 
-	oledText(img, shift, 2, "web "+st.Address(), false)
+	oledText(img, shift, 2, spread("web "+st.Address(), fmt.Sprintf("%d dev", len(st.Clients))), false)
 
 	switch {
 	case st.PortalUntil != nil:
@@ -251,9 +251,49 @@ func travelScreen(now time.Time, st travel.State, t *tunnel.Snapshot, temp strin
 		oledText(img, shift, 3, "tunnel: waiting", false)
 	case !t.OK:
 		oledText(img, shift, 3, "TUNNEL DOWN", true)
+	case t.ExitsDown():
+		oledText(img, shift, 3, "NO EXIT ANSWERS", true)
 	default:
 		oledText(img, shift, 3, spread(t.Exit, activeDelay(t)), false)
 	}
+
+	return img
+}
+
+// networkScreen lays out the third screen of a travel node:
+//
+//	up 192.168.43.12       the uplink's own address
+//	gw 192.168.43.1        its gateway
+//	lan 3   setup 0        devices on the LAN and on the setup network
+//	led1 up  led2 joined   what the two lights show now
+func networkScreen(now time.Time, st travel.State, led1, led2 string) *image.Gray {
+	img := blankScreen()
+	shift := now.Minute() % 3
+
+	up := st.UplinkAddress()
+	if up == "" {
+		up = "none"
+	}
+
+	gw := st.Uplink.Gateway
+	if gw == "" {
+		gw = "none"
+	}
+
+	lan, setup := 0, 0
+
+	for _, c := range st.Clients {
+		if c.Network == "setup" {
+			setup++
+		} else {
+			lan++
+		}
+	}
+
+	oledText(img, shift, 0, "up "+up, false)
+	oledText(img, shift, 1, "gw "+gw, false)
+	oledText(img, shift, 2, fmt.Sprintf("lan %d  setup %d", lan, setup), false)
+	oledText(img, shift, 3, spread(led1, led2), false)
 
 	return img
 }

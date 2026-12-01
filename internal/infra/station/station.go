@@ -39,6 +39,8 @@ type Station struct {
 	adc  *pcf8591.ADC
 	lcd  *lcd.Display
 	buzz *buzzer.Buzzer
+	// led2 is LED2's bit on the buzzer's chip, or -1 when it is off.
+	led2 int
 	joy  *joystick.Joystick
 	loc  *time.Location
 
@@ -55,7 +57,10 @@ func New(cfg config.Config) (*Station, error) {
 		return nil, err
 	}
 
-	s := &Station{cfg: cfg, bus: bus, loc: cfg.Location()}
+	s := &Station{cfg: cfg, bus: bus, loc: cfg.Location(), led2: -1}
+	if cfg.LED2.Enabled {
+		s.led2 = cfg.LED2.Bit
+	}
 
 	if cfg.BMP180.Enabled {
 		if bmp, err := bmp180.New(i2cbus.Dev(bus, cfg.BMP180.Address)); err != nil {
@@ -187,6 +192,7 @@ func (s *Station) Sensors() map[string]bool {
 		"ds3231":   s.rtc != nil,
 		"pcf8591":  s.adc != nil,
 		"buzzer":   s.buzz != nil,
+		"led2":     s.HasLED2(),
 		"joystick": s.joy != nil,
 		"ds18b20":  probes > 0,
 		"lcd":      s.lcd != nil,
@@ -231,6 +237,25 @@ func (s *Station) ShowLines(lines []string) error {
 
 	if err := s.lcd.Lines(lines); err != nil {
 		return fmt.Errorf("station: write lcd: %w", err)
+	}
+
+	return nil
+}
+
+// HasLED2 reports whether LED2 can be driven: it sits on the buzzer's chip.
+func (s *Station) HasLED2() bool { return s.buzz != nil && s.led2 >= 0 }
+
+// SetLED2 switches LED2. It is a no-op without the chip.
+func (s *Station) SetLED2(on bool) error {
+	if !s.HasLED2() {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.buzz.SetLow(s.led2, on); err != nil {
+		return fmt.Errorf("station: led2: %w", err)
 	}
 
 	return nil

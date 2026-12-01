@@ -79,8 +79,10 @@ type server struct {
 	oled    bool
 	// page is the OLED screen the joystick chose: 0 is the first.
 	page atomic.Int32
-	// ledState is the LED's current pattern name; empty without an LED.
-	ledState atomic.Value
+	// ledState and led2State are LED1's and LED2's pattern names; empty
+	// without the LED.
+	ledState  atomic.Value
+	led2State atomic.Value
 }
 
 // status is the GET /api/status body.
@@ -98,6 +100,7 @@ type status struct {
 	Tunnel          bool                  `json:"tunnel"`
 	Travel          bool                  `json:"travel"`
 	LED             string                `json:"led,omitempty"`
+	LED2            string                `json:"led2,omitempty"`
 }
 
 // beepRequest is the POST /api/beep body.
@@ -181,6 +184,10 @@ func (s *server) status(w http.ResponseWriter, _ *http.Request) {
 	}
 
 	body.Sensors["oled"] = s.oled
+
+	if v, ok := s.led2State.Load().(string); ok {
+		body.LED2 = v
+	}
 
 	if v, ok := s.ledState.Load().(string); ok {
 		body.LED = v
@@ -276,8 +283,10 @@ func (s *server) watchJoystick(ctx context.Context) {
 			slog.InfoContext(ctx, "joystick", "key", k)
 
 			switch k {
-			case sensor.KeyLeft, sensor.KeyRight:
-				s.page.Store(1 - s.page.Load())
+			case sensor.KeyRight:
+				s.page.Store((s.page.Load() + 1) % pages)
+			case sensor.KeyLeft:
+				s.page.Store((s.page.Load() + pages - 1) % pages)
 			case sensor.KeyUp, sensor.KeyDown, sensor.KeyCenter:
 			}
 		}

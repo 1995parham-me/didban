@@ -71,7 +71,7 @@ func TestLEDPattern(t *testing.T) {
 	}
 
 	for _, c := range cases {
-		if got, p := ledPattern(c.snap); got != c.want || len(p) == 0 {
+		if got, p := ledPattern(c.snap, nil); got != c.want || len(p) == 0 {
 			t.Errorf("%+v: got %s (%d ticks), want %s", c.snap, got, len(p), c.want)
 		}
 	}

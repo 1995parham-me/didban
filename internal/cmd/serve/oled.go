@@ -27,6 +27,16 @@ const (
 	oledCols = 18
 )
 
+// The OLED's screens on a travel node, in the order the joystick's right key
+// steps through them; a node that is not a travel node has the tunnel
+// screen only.
+const (
+	pageTravel = iota
+	pageTunnel
+	pageNetwork
+	pages
+)
+
 // oledRows are the text baselines of the four 16-pixel rows.
 var oledRows = [4]int{11, 27, 43, 59}
 
@@ -54,11 +64,17 @@ func (s *server) drawOLED(ctx context.Context, d *ssd1306.Display) {
 
 		var img *image.Gray
 
+		page := s.page.Load()
+
 		switch {
-		case s.travel != nil && s.page.Load() == 0 && s.msg.active(now) == nil:
-			img = travelScreen(now.In(s.cfg.Location()), s.travel.State(), snap, temperature(s.now.get()))
-		default:
+		case s.travel == nil || s.msg.active(now) != nil || page == pageTunnel:
 			img = oledScreen(now.In(s.cfg.Location()), s.now.get(), snap, s.msg.active(now))
+		case page == pageNetwork:
+			led1, _ := s.ledState.Load().(string)
+			led2, _ := s.led2State.Load().(string)
+			img = networkScreen(now.In(s.cfg.Location()), s.travel.State(), "led1 "+led1, "led2 "+led2)
+		default:
+			img = travelScreen(now.In(s.cfg.Location()), s.travel.State(), snap, temperature(s.now.get()))
 		}
 
 		if err := d.Show(img); err != nil {

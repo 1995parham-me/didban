@@ -14,9 +14,10 @@ import (
 // fakeNM is NetworkManager with one radio: Up of the setup profile turns it
 // into an access point, Down drops it.
 type fakeNM struct {
-	dev   nmcli.Device
-	saved []nmcli.Network
-	calls []string
+	dev    nmcli.Device
+	signal int
+	saved  []nmcli.Network
+	calls  []string
 }
 
 func (f *fakeNM) Saved(context.Context, string) ([]nmcli.Network, error) { return f.saved, nil }
@@ -31,6 +32,8 @@ func (f *fakeNM) Add(_ context.Context, _, ssid, _ string, prio int) (string, er
 }
 
 func (f *fakeNM) Delete(context.Context, string) error { return nil }
+
+func (f *fakeNM) Signal(context.Context, string) (int, error) { return f.signal, nil }
 
 func (f *fakeNM) SetPriority(context.Context, string, int) error { return nil }
 
@@ -194,5 +197,29 @@ func TestPortalOpensOnceAndCloses(t *testing.T) {
 
 	if !slices.Equal(sys.rules, []bool{true, false}) || m.State().PortalUntil != nil {
 		t.Errorf("rules = %v, portal = %v", sys.rules, m.State().PortalUntil)
+	}
+}
+
+func TestParseLeasesKeepsLiveOnes(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_800_000_000, 0)
+	data := []byte("1800003600 aa:bb:cc:dd:ee:01 10.81.0.23 laptop 01:aa:bb\n1799990000 aa:bb:cc:dd:ee:02 10.81.0.24 old *\n0 aa:bb:cc:dd:ee:03 10.81.0.25 * *\nbroken line\n")
+
+	got := travel.ParseLeases(data, "lan", now)
+	if len(got) != 2 || got[0].Name != "laptop" || got[1].IP != "10.81.0.25" || got[1].Name != "" || got[0].Network != "lan" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestWeakSignalIsReported(t *testing.T) {
+	t.Parallel()
+
+	nm := &fakeNM{dev: nmcli.Device{State: "100 (connected)", Connection: "Phone"}, signal: 25}
+	m := travel.New(cfg(), nm, &fakeSys{})
+	m.Step(t.Context(), time.Now())
+
+	if s := m.State(); s.Signal != 25 || !s.Weak {
+		t.Errorf("signal %d weak %v", s.Signal, s.Weak)
 	}
 }

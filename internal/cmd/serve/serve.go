@@ -174,14 +174,23 @@ func startOutputs(ctx context.Context, cfg config.Config, web *server) func() {
 		}
 	}
 
+	var l1 *led.LED
+
 	if cfg.LED.Enabled {
 		if l, err := led.New(cfg.LED.Pin); err != nil {
 			slog.Warn("led unavailable", "err", err)
 		} else {
+			l1 = l
 			web.ledState.Store(patternOff)
-
-			wg.Go(func() { web.driveLED(ctx, l) })
 		}
+	}
+
+	if web.st.HasLED2() {
+		web.led2State.Store(patternOff)
+	}
+
+	if l1 != nil || web.st.HasLED2() {
+		wg.Go(func() { web.driveLEDs(ctx, l1) })
 	}
 
 	return wg.Wait

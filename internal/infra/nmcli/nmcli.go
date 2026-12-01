@@ -185,6 +185,25 @@ func (c *Client) Scan(ctx context.Context, iface string) ([]Seen, error) {
 	return seen, nil
 }
 
+// Signal is the strength (0–100) of the network iface is joined to, from the
+// last scan, without a new one; 0 when it is joined to none.
+func (c *Client) Signal(ctx context.Context, iface string) (int, error) {
+	out, err := c.run(ctx, "-t", "-f", "IN-USE,SIGNAL", "device", "wifi", "list", "ifname", iface, "--rescan", "no")
+	if err != nil {
+		return 0, err
+	}
+
+	for _, row := range rows(out) {
+		if len(row) >= 2 && row[0] == "*" {
+			n, _ := strconv.Atoi(row[1])
+
+			return n, nil
+		}
+	}
+
+	return 0, nil
+}
+
 // Add saves a Wi-Fi client profile for ssid on iface, with WPA-PSK when psk is
 // not empty, and returns its UUID. NetworkManager joins it by itself when it
 // is in range and has the highest priority.

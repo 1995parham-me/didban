@@ -15,7 +15,8 @@ const HARDWARE = [
   ["joystick", "Joystick", "0x20 + GPIO 20", "5-way switch: directions on PCF8574 bits 0–3, centre on BCM 20"],
   ["ds18b20", "DS18B20", "1-Wire", "temperature probe (optional)"],
   ["oled", "SSD1306", "SPI0 · DC 16 · RST 19", "128×64 OLED: clock, temperature, tunnel; on a travel node the uplink and the page's address (joystick ◀ ▶ switches)"],
-  ["led", "LED1", "GPIO 26", "tunnel light: steady up, flicker = data moving, slow blink = fail-open, double flash = API down"],
+  ["led", "LED1", "GPIO 26", "the tunnel light (see the travel section's light table)"],
+  ["led2", "LED2", "0x20 bit 4", "the uplink light on a travel node"],
   ["lcd", "LCD", "", "character display (optional)"],
 ];
 
@@ -331,6 +332,37 @@ async function refreshTunnelHistory() {
 
 const MODE = { uplink: ["ok", "on Wi-Fi"], setup: ["warn", "setup Wi-Fi"], searching: ["bad", "searching"] };
 
+// What each light pattern means; the same names as /api/status's led and led2.
+const LIGHTS = {
+  "up": ["ok", "LED1 steady", "the tunnel is up and idle"],
+  "busy": ["ok", "LED1 flicker", "the tunnel is up and data moves; faster with more data"],
+  "exits-down": ["bad", "LED1 fast blink", "the tunnel's API answers, but no exit passes its probe"],
+  "api-down": ["bad", "LED1 double flash", "the tunnel's API does not answer (Pasadizo is down)"],
+  "fail-open": ["bad", "LED1 slow blink", "the selector is on direct"],
+  "portal": ["warn", "LED1 triple flash", "the portal window: the LAN goes out without the tunnel"],
+  "joined": ["ok", "LED2 steady", "joined a saved network with a good signal"],
+  "weak": ["warn", "LED2 slow blink", "joined, but the signal is weak"],
+  "setup": ["warn", "LED2 double flash", "the setup network is up: join it and open the page"],
+  "searching": ["bad", "LED2 fast blink", "looking for a saved network"],
+};
+const LIGHT_ORDER = ["up", "busy", "exits-down", "api-down", "portal", "joined", "weak", "setup", "searching"];
+
+function renderLights(led1, led2) {
+  for (const [id, name] of [["trv-led1", led1], ["trv-led2", led2]]) {
+    const l = LIGHTS[name];
+    $(id).hidden = !l;
+    if (l) {
+      $(id).className = `chip ${l[0]}`;
+      $(id).textContent = `${l[1]}: ${l[2]}`;
+    }
+  }
+  $("trv-lights").replaceChildren(...LIGHT_ORDER.map((k) => {
+    const [cls, what, means] = LIGHTS[k];
+    const now = k === led1 || k === led2;
+    return el("li", {}, el("span", { class: `chip ${now ? cls : ""}` }, now ? `${what} · now` : what), el("span", { class: "grow" }, means));
+  }));
+}
+
 async function send(method, path, body) {
   const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
@@ -347,10 +379,21 @@ function renderTravel(t) {
   const up = t.uplink || {};
   $("trv-uplink").textContent = t.mode === "uplink" ? up.connection : (t.mode === "setup" ? "setup network" : "none");
   $("trv-uplink-sub").textContent = t.mode === "uplink"
-    ? `${(up.addresses || [])[0] || "no address"}${up.gateway ? ` · gateway ${up.gateway}` : ""}`
+    ? `${t.signal ? `${t.signal}% signal${t.weak ? " (weak)" : ""} · ` : ""}${(up.addresses || [])[0] || "no address"}${up.gateway ? ` · gateway ${up.gateway}` : ""}`
     : (t.mode === "setup" ? `access point ${t.setup_connection} on ${up.name}` : "no saved network in range yet");
   $("trv-addr").textContent = t.mode === "setup" ? t.setup_address : t.lan_address;
   $("trv-addr-sub").textContent = t.mode === "setup" ? "on the setup network" : `on the LAN (${(t.lan || {}).name || "bridge"})`;
+
+  const clients = t.clients || [];
+  const lan = clients.filter((c) => c.network === "lan");
+  $("trv-count").textContent = String(lan.length);
+  $("trv-count-sub").textContent = `on the LAN${clients.length > lan.length ? ` · ${clients.length - lan.length} on the setup network` : ""}`;
+  $("trv-clients").replaceChildren(...(clients.length ? clients.map((c) => el("li", {},
+    el("span", { class: "name grow" }, c.name || "unnamed"),
+    el("code", {}, c.ip),
+    el("code", {}, c.mac),
+    el("span", { class: `chip ${c.network === "lan" ? "ok" : "warn"}` }, c.network))) : [el("li", { class: "empty" }, "No device has an address yet.")]));
+  if (last) renderLights(last.led, last.led2);
 
   const until = t.portal_until ? new Date(t.portal_until) : null;
   $("trv-portal").textContent = until ? `until ${fmtTime(until, true)}` : "off";

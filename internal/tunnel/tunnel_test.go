@@ -84,3 +84,24 @@ func TestPoll(t *testing.T) {
 		t.Fatalf("failed poll: %+v", s)
 	}
 }
+
+func TestExitsDown(t *testing.T) {
+	t.Parallel()
+
+	zero, ok := 0, 120
+
+	for name, c := range map[string]struct {
+		s    tunnel.Snapshot
+		want bool
+	}{
+		"api down is not exits down": {tunnel.Snapshot{OK: false}, false},
+		"no exits":                   {tunnel.Snapshot{OK: true}, false},
+		"all failed":                 {tunnel.Snapshot{OK: true, Exits: []tunnel.Exit{{Name: "a", DelayMS: &zero}, {Name: "b"}}}, true},
+		"one answers":                {tunnel.Snapshot{OK: true, Exits: []tunnel.Exit{{Name: "a", DelayMS: &zero}, {Name: "b", DelayMS: &ok}}}, false},
+		"direct is ignored":          {tunnel.Snapshot{OK: true, Exits: []tunnel.Exit{{Name: "a"}, {Name: "direct", Type: "Direct", DelayMS: &ok}}}, true},
+	} {
+		if got := c.s.ExitsDown(); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
+	}
+}

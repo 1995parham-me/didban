@@ -26,7 +26,7 @@ It is one static binary with no CGO and no external assets, so a `GOARCH=arm64` 
 | `0x77` | BMP180 | temperature (°C) and barometric pressure (Pa), with the datasheet's fixed-point compensation |
 | `0x68` | DS3231 | the RTC's own die temperature, and the time it holds |
 | `0x48` | PCF8591 | 4 × 8-bit ADC channels, raw and scaled to volts |
-| `0x20` | PCF8574 | the **active-low buzzer** on bit 7, LED2 on bit 4, and the joystick's four directions on bits 0–3 (all active-low) |
+| `0x20` | PCF8574 | the **active-low buzzer** on bit 7, LED2 on bit 4 (the uplink light on a travel node), and the joystick's four directions on bits 0–3 (all active-low) |
 | BCM 20 | GPIO | the joystick's centre press, with a pull-up |
 | SPI0 CE0, BCM 16 (DC), BCM 19 (RST) | SSD1306 | the 128×64 OLED: clock, temperature, the tunnel (exit, delay, throughput, flows) and, on a travel node, the uplink and the page's address |
 | BCM 26 | LED1 | the tunnel light (see [LED1](#led1)) |
@@ -85,19 +85,37 @@ The charts are kept in memory, one point a minute, and start empty after a resta
 
 The OLED is redrawn every second. Its four rows are the clock and temperature, the tunnel's exit and probe delay, the download rate, and the upload rate with the number of open flows. When the tunnel fails open or its API does not answer, the second row is a lit bar with dark text, so it shows from across the room. Without a tunnel, it shows the pressure instead. A message sent to `POST /lcd` replaces the screen while it lasts.
 
-On a [travel node](#travel-node) the first screen is the travel screen: the clock and temperature, the uplink (`wifi <name>`, or a lit `SETUP WIFI` or `searching wifi` bar), the page's address (`web 10.81.0.1`, or the setup network's address while it is up), and the tunnel's exit with its delay (a lit `TUNNEL DOWN` or `PORTAL 4m12s` bar when it is not carrying the LAN). The joystick's left and right keys switch between the travel screen and the tunnel screen above. The whole screen moves by one pixel each minute, so that no pixel stays lit for days: OLEDs burn in.
+On a [travel node](#travel-node) the OLED has three screens, and the joystick's right and left keys step through them:
 
-### LED1
+1. **Travel**: the clock and temperature; the uplink and its signal (`wifi Phone 72%`, a lit bar when the signal is weak, or a lit `SETUP WIFI` or `searching wifi`); the page's address and the number of devices (`web 10.81.0.1 3 dev`, the setup network's address while it is up); and the tunnel's exit with its delay (a lit `TUNNEL DOWN`, `NO EXIT ANSWERS` or `PORTAL 4m12s` when it does not carry the LAN).
+2. **Tunnel**: the screen above, with the rates and the flows.
+3. **Network**: the uplink's own address and gateway, the devices on the LAN and on the setup network, and what both lights show now. The whole screen moves by one pixel each minute, so that no pixel stays lit for days: OLEDs burn in.
+
+### LED1 and LED2
 
 LED1 shows the tunnel's state at a glance:
 
-| LED | Means |
+| LED1 | Means |
 | --- | --- |
 | steady on | the tunnel is up and idle |
 | on, with short dark flickers | the tunnel is up and data moves; the more data, the faster it flickers |
+| fast blink (0.2 s on, 0.2 s off) | the tunnel's API answers, but no exit passes its probe: nothing leaves |
+| double flash | the tunnel's API does not answer (sing-box or Pasadizo is down) |
 | slow blink (1 s on, 1 s off) | fail-open: the selector is on `direct`, so traffic leaves without the tunnel |
-| double flash | the tunnel's API does not answer (sing-box is down) |
+| triple flash | travel node: the portal window is open, the LAN goes out without the tunnel |
 | off | no tunnel configured, or didban is stopped |
+
+On a travel node LED2 shows the uplink:
+
+| LED2 | Means |
+| --- | --- |
+| steady on | joined a saved network with a good signal |
+| slow blink | joined, but the signal is below `[travel] weak_signal` (40 % by default) |
+| double flash | the setup network is up: join it and open its address |
+| fast blink | looking for a saved network |
+| off | not a travel node, or didban is stopped |
+
+`/api/status` names both patterns (`led`, `led2`), and the travel section of the page explains them.
 
 ### Tunnel
 
@@ -107,7 +125,7 @@ The page reads a small JSON API, which other tools can use too:
 
 | Route | |
 | --- | --- |
-| `GET /api/status` | host, version, uptime, the chips found, the latest reading, `rtc_drift_seconds`, and `led`, the LED's pattern (`up`, `busy`, `fail-open`, `api-down`, `off`) |
+| `GET /api/status` | host, version, uptime, the chips found, the latest reading, `rtc_drift_seconds`, and the light patterns: `led` (`up`, `busy`, `exits-down`, `api-down`, `fail-open`, `portal`, `off`) and `led2` (`joined`, `weak`, `setup`, `searching`, `off`) |
 | `GET /api/history` | the last 24 h, one sample a minute: temperature, pressure, RTC temperature |
 | `GET /api/joystick` | the keys held now, presses per key, and the last ten presses |
 | `GET /api/tunnel` | the tunnel now: selector, exit, exits with their delays, rates, totals and the open flows (404 without `[tunnel]`) |
@@ -115,7 +133,7 @@ The page reads a small JSON API, which other tools can use too:
 | `POST /api/beep` | `{"count": 1}` (1–5) sounds the buzzer. It needs `Content-Type: application/json`, so a page on another site cannot trigger it, and answers 409 while a beep is still sounding |
 | `POST /lcd` | a message for the LCD (see above) |
 | `GET /metrics` | Prometheus |
-| `GET /api/travel` | travel node: the mode (`uplink`, `setup`, `searching`), the uplink and LAN devices, the saved networks and the portal window (404 without `[travel]`) |
+| `GET /api/travel` | travel node: the mode (`uplink`, `setup`, `searching`), the uplink's signal, the uplink and LAN devices, the devices with a lease on the LAN and the setup network, the saved networks and the portal window (404 without `[travel]`) |
 | `GET /api/travel/scan` | travel node: the networks the uplink radio sees, strongest first |
 | `POST /api/travel/networks` | travel node: `{"ssid": "...", "psk": "...", "priority": 10}` saves a network and joins it |
 | `POST /api/travel/networks/{uuid}/connect` | travel node: join a saved network now |

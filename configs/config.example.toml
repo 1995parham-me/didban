@@ -66,6 +66,12 @@ rotate = false
 enabled = true
 pin = "GPIO26"
 
+[led2]
+# LED2, an active-low pin of the buzzer's PCF8574 (bit 4): the uplink light
+# on a travel node, off otherwise
+enabled = true
+bit = 4
+
 [lcd]
 # HD44780 behind a PCF8574 backpack. Off by default: on the Pioneer600,
 # 0x20 is the buzzer, and driving it as an LCD makes it beep.
@@ -106,3 +112,8 @@ fallback_after = "1m"
 retry = "3m"
 poll = "5s"
 allow = ["127.0.0.0/8", "10.81.0.0/24", "10.82.0.0/24"]
+# NetworkManager's dnsmasq lease files (dnsmasq-<device>.leases), for the
+# devices on the LAN and the setup network
+leases_dir = "/var/lib/NetworkManager"
+# LED2 blinks slowly below this uplink signal (percent)
+weak_signal = 40

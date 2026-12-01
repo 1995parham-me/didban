@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +45,7 @@ type NetworkManager interface {
 	Up(ctx context.Context, id string) error
 	Down(ctx context.Context, id string) error
 	Device(ctx context.Context, iface string) (nmcli.Device, error)
+	Signal(ctx context.Context, iface string) (int, error)
 }
 
 // System is what the Manager needs from the host besides NetworkManager.
@@ -54,10 +57,22 @@ type System interface {
 	PortalRule(ctx context.Context, on bool, subnet, iif string, pref int) error
 }
 
+// Client is a device with a DHCP lease on the LAN or the setup network.
+type Client struct {
+	Network string    `json:"network"` // "lan" or "setup"
+	MAC     string    `json:"mac"`
+	IP      string    `json:"ip"`
+	Name    string    `json:"name,omitempty"`
+	Expires time.Time `json:"expires"`
+}
+
 // State is what the page and the display show.
 type State struct {
 	At          time.Time       `json:"at"`
 	Mode        string          `json:"mode"`
+	Signal      int             `json:"signal"` // the uplink's strength, 0–100
+	Weak        bool            `json:"weak"`   // below travel.weak_signal
+	Clients     []Client        `json:"clients"`
 	Uplink      nmcli.Device    `json:"uplink"`
 	LAN         nmcli.Device    `json:"lan"`
 	Saved       []nmcli.Network `json:"saved"`
@@ -154,16 +169,25 @@ func (m *Manager) Step(ctx context.Context, now time.Time) {
 	up, err := m.nm.Device(ctx, m.cfg.Uplink)
 	saved, sErr := m.nm.Saved(ctx, m.cfg.Uplink)
 	lan, _ := m.nm.Device(ctx, m.cfg.LANBridge)
+	clients := m.clients(now)
+
+	setupUp := up.Connected() && up.Connection == m.cfg.SetupConnection
+
+	signal := 0
+	if up.Connected() && !setupUp {
+		signal, _ = m.nm.Signal(ctx, m.cfg.Uplink)
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	m.state.At, m.state.Uplink, m.state.LAN, m.state.Saved, m.state.Error = now, up, lan, saved, ""
+	m.state.Signal, m.state.Clients = signal, clients
+	m.state.Weak = signal > 0 && signal < m.cfg.WeakSignal
+
 	if err = errors.Join(err, sErr); err != nil {
 		m.state.Error = err.Error()
 	}
-
-	setupUp := up.Connected() && up.Connection == m.cfg.SetupConnection
 
 	switch {
 	case up.Connected() && !setupUp:
@@ -204,6 +228,57 @@ func (m *Manager) Step(ctx context.Context, now time.Time) {
 			m.state.Error = err.Error()
 		}
 	}
+}
+
+// clients reads the dnsmasq lease files of the LAN bridge and the setup
+// network. A missing file is an empty network, not an error.
+func (m *Manager) clients(now time.Time) []Client {
+	var out []Client
+
+	for _, n := range []struct{ name, dev string }{{"lan", m.cfg.LANBridge}, {"setup", m.cfg.Uplink}} {
+		data, err := os.ReadFile(filepath.Join(m.cfg.LeasesDir, "dnsmasq-"+n.dev+".leases"))
+		if err != nil {
+			continue
+		}
+
+		out = append(out, ParseLeases(data, n.name, now)...)
+	}
+
+	return out
+}
+
+// ParseLeases reads a dnsmasq lease file ("expiry mac ip name client-id" per
+// line) and keeps the leases that have not expired. An expiry of 0 never ends.
+func ParseLeases(data []byte, network string, now time.Time) []Client {
+	var out []Client
+
+	for line := range strings.SplitSeq(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+
+		sec, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil {
+			continue
+		}
+
+		c := Client{Network: network, MAC: f[1], IP: f[2]}
+		if f[3] != "*" {
+			c.Name = f[3]
+		}
+
+		if sec > 0 {
+			c.Expires = time.Unix(sec, 0)
+			if c.Expires.Before(now) {
+				continue
+			}
+		}
+
+		out = append(out, c)
+	}
+
+	return out
 }
 
 // Scan lists the networks the uplink radio sees. While the setup network is

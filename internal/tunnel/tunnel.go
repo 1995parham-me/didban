@@ -70,6 +70,31 @@ func (s Snapshot) FailOpen() bool {
 	return s.Now == direct || s.Exit == direct
 }
 
+// ExitsDown reports whether the API answers but no exit passed its last
+// probe: every exit's delay is missing or 0. A tunnel without exits to probe
+// is not down.
+func (s Snapshot) ExitsDown() bool {
+	if !s.OK {
+		return false
+	}
+
+	exits := 0
+
+	for _, e := range s.Exits {
+		if e.Type == "Direct" || e.Name == direct {
+			continue
+		}
+
+		exits++
+
+		if e.DelayMS != nil && *e.DelayMS > 0 {
+			return false
+		}
+	}
+
+	return exits > 0
+}
+
 // direct is the name of sing-box's direct outbound in the selector.
 const direct = "direct"
 

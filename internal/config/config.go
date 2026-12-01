@@ -32,6 +32,7 @@ type Config struct {
 	Tunnel   Tunnel   `json:"tunnel"   koanf:"tunnel"`
 	OLED     OLED     `json:"oled"     koanf:"oled"`
 	LED      LED      `json:"led"      koanf:"led"`
+	LED2     LED2     `json:"led2"     koanf:"led2"`
 	Travel   Travel   `json:"travel"   koanf:"travel"`
 }
 
@@ -59,6 +60,12 @@ type Travel struct {
 	Retry           time.Duration `json:"retry"            koanf:"retry"`
 	Poll            time.Duration `json:"poll"             koanf:"poll"`
 	Allow           []string      `json:"allow"            koanf:"allow"`
+	// LeasesDir holds NetworkManager's dnsmasq lease files
+	// (dnsmasq-<device>.leases), read for the clients of the LAN and the
+	// setup network. WeakSignal is the uplink signal (percent) below which
+	// LED2 blinks.
+	LeasesDir  string `json:"leases_dir"  koanf:"leases_dir"`
+	WeakSignal int    `json:"weak_signal" koanf:"weak_signal"`
 }
 
 // OLED is the 128×64 SSD1306 on SPI: the port and the data/command and reset
@@ -76,6 +83,13 @@ type OLED struct {
 type LED struct {
 	Enabled bool   `json:"enabled" koanf:"enabled"`
 	Pin     string `json:"pin"     koanf:"pin"`
+}
+
+// LED2 is the Pioneer600's second LED, an active-low pin of the buzzer's
+// PCF8574 (bit 4). On a travel node it shows the uplink.
+type LED2 struct {
+	Enabled bool `json:"enabled" koanf:"enabled"`
+	Bit     int  `json:"bit"     koanf:"bit"`
 }
 
 // Tunnel is a sing-box tunnel on the same host, read through its Clash API:
@@ -182,6 +196,7 @@ func Default() Config {
 		DS18B20:  OneWire{Enabled: true, Dir: "/sys/bus/w1/devices"},
 		OLED:     OLED{Enabled: true, SPI: "/dev/spidev0.0", DC: "GPIO16", Reset: "GPIO19", Contrast: 0x7F},
 		LED:      LED{Enabled: true, Pin: "GPIO26"},
+		LED2:     LED2{Enabled: true, Bit: 4},
 		Tunnel:   Tunnel{Enabled: false, API: "http://127.0.0.1:9099", Selector: "tunnel", Poll: 2 * time.Second},
 		Travel: Travel{
 			Enabled: false, Uplink: "wlan0",
@@ -189,7 +204,8 @@ func Default() Config {
 			LANBridge: "br0", LANAddress: "10.81.0.1", LANSubnet: "10.81.0.0/24",
 			PortalPref: 90, PortalMax: 15 * time.Minute,
 			FallbackAfter: time.Minute, Retry: 3 * time.Minute, Poll: 5 * time.Second,
-			Allow: []string{"127.0.0.0/8", "10.81.0.0/24", "10.82.0.0/24"},
+			Allow:     []string{"127.0.0.0/8", "10.81.0.0/24", "10.82.0.0/24"},
+			LeasesDir: "/var/lib/NetworkManager", WeakSignal: 40,
 		},
 	}
 }
