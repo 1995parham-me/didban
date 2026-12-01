@@ -48,10 +48,10 @@ chmod 600 "$ENV"
 step() { printf '== %s\n' "$*"; }
 
 step "packages"
-apt-get install -y -qq --no-install-recommends network-manager iw gettext-base >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends network-manager iw gettext-base >/dev/null
 
 step "the old chopper tunnel service, if it is still here"
-systemctl disable --now sing-box-tun tun-failover 2>/dev/null || true
+systemctl disable --now sing-box-tun tun-failover prometheus-node-exporter 2>/dev/null || true
 /usr/local/sbin/tun-routes down 2>/dev/null || true
 rm -rf /etc/systemd/system/sing-box-tun.service /etc/systemd/system/tun-failover.service \
 	/usr/local/sbin/tun-routes /usr/local/sbin/tun-failover /etc/sing-box-tun /etc/sysctl.d/99-tunnel.conf
@@ -93,7 +93,15 @@ step "NetworkManager"
 install -d -m 0755 /etc/NetworkManager/conf.d /etc/NetworkManager/dnsmasq-shared.d
 install -m 0644 "$HERE/nm-didban.conf" /etc/NetworkManager/conf.d/didban.conf
 install -m 0644 "$HERE/dnsmasq-shared.conf" /etc/NetworkManager/dnsmasq-shared.d/didban.conf
-systemctl enable --now NetworkManager
+# Until the reboot, eth0 and wlan0 stay with ifupdown: if NetworkManager took
+# them now, eth0 would join the bridge and hand out addresses on whatever
+# network it is plugged into, and an SSH session over either would drop.
+cat >/etc/NetworkManager/conf.d/zz-didban-install.conf <<'HOLD'
+[keyfile]
+unmanaged-devices=interface-name:eth0;interface-name:wlan0
+HOLD
+systemctl enable NetworkManager
+systemctl restart NetworkManager
 
 profile() {
 	local name="$1"
@@ -137,6 +145,9 @@ cat >/etc/network/interfaces <<'IFACES'
 auto lo
 iface lo inet loopback
 IFACES
+
+# From the next boot NetworkManager owns eth0 and wlan0 (no restart now).
+rm -f /etc/NetworkManager/conf.d/zz-didban-install.conf
 
 step "services"
 systemctl enable travel-policy pasadizo-travel didban
