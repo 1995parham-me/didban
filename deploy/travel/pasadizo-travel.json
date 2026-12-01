@@ -22,7 +22,7 @@
       "auto_route": false
     },
     { "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080 },
-    { "type": "direct", "tag": "dns-in", "listen": "127.0.0.1", "listen_port": 5353 }
+    { "type": "direct", "tag": "dns-in", "listen": "127.0.0.1", "listen_port": 5300 }
   ],
   "outbounds": [
     {
