@@ -48,7 +48,7 @@ chmod 600 "$ENV"
 step() { printf '== %s\n' "$*"; }
 
 step "packages"
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends network-manager iw gettext-base >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends network-manager dnsmasq-base iw gettext-base >/dev/null
 
 step "the old chopper tunnel service, if it is still here"
 systemctl disable --now sing-box-tun tun-failover prometheus-node-exporter 2>/dev/null || true
@@ -110,9 +110,12 @@ profile() {
 	nmcli connection add con-name "$name" "$@" >/dev/null
 }
 
+# Shared mode runs dnsmasq (dnsmasq-base) for DHCP and DNS; without the
+# binary the bridge fails to activate. autoconnect-ports brings eth0 and the
+# LAN Wi-Fi up with it.
 profile lan-bridge type bridge ifname "$TRAVEL_LAN_BRIDGE" bridge.stp no \
 	ipv4.method shared ipv4.addresses "$TRAVEL_LAN_ADDRESS" ipv6.method disabled \
-	connection.autoconnect yes
+	connection.autoconnect yes connection.autoconnect-ports true
 profile lan-eth0 type ethernet ifname eth0 \
 	connection.controller "$TRAVEL_LAN_BRIDGE" connection.port-type bridge connection.autoconnect yes
 # The LAN's own Wi-Fi on the USB dongle; it comes up whenever the dongle is in.
