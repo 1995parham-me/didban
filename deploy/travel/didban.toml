@@ -1,0 +1,26 @@
+# didban on the travel node. Everything not here keeps its default (see
+# configs/config.example.toml); the tunnel's API secret is DIDBAN_TUNNEL__SECRET
+# in /etc/didban/didban.env.
+
+[server]
+address = ":9465"
+
+[tunnel]
+enabled = true
+api = "http://127.0.0.1:9099"
+# Pasadizo's fallback group: hy2-home first, then the TCP transports.
+selector = "proxy"
+
+[travel]
+enabled = true
+uplink = "wlan0"
+setup_connection = "didban-setup"
+setup_address = "10.82.0.1"
+lan_bridge = "br0"
+lan_address = "10.81.0.1"
+lan_subnet = "10.81.0.0/24"
+portal_pref = 90
+portal_max = "15m"
+fallback_after = "1m"
+retry = "3m"
+allow = ["127.0.0.0/8", "10.81.0.0/24", "10.82.0.0/24"]

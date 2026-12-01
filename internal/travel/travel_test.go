@@ -1,0 +1,198 @@
+package travel_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/1995parham-me/didban/internal/config"
+	"github.com/1995parham-me/didban/internal/infra/nmcli"
+	"github.com/1995parham-me/didban/internal/travel"
+)
+
+// fakeNM is NetworkManager with one radio: Up of the setup profile turns it
+// into an access point, Down drops it.
+type fakeNM struct {
+	dev   nmcli.Device
+	saved []nmcli.Network
+	calls []string
+}
+
+func (f *fakeNM) Saved(context.Context, string) ([]nmcli.Network, error) { return f.saved, nil }
+
+func (f *fakeNM) Scan(context.Context, string) ([]nmcli.Seen, error) { return nil, nil }
+
+func (f *fakeNM) Add(_ context.Context, _, ssid, _ string, prio int) (string, error) {
+	f.saved = append(f.saved, nmcli.Network{UUID: "u-" + ssid, SSID: ssid, Priority: prio})
+	f.calls = append(f.calls, "add "+ssid)
+
+	return "u-" + ssid, nil
+}
+
+func (f *fakeNM) Delete(context.Context, string) error { return nil }
+
+func (f *fakeNM) SetPriority(context.Context, string, int) error { return nil }
+
+func (f *fakeNM) Up(_ context.Context, id string) error {
+	f.calls = append(f.calls, "up "+id)
+	f.dev = nmcli.Device{Name: "wlan0", State: "100 (connected)", Connection: id}
+
+	return nil
+}
+
+func (f *fakeNM) Down(_ context.Context, id string) error {
+	f.calls = append(f.calls, "down "+id)
+	f.dev = nmcli.Device{Name: "wlan0", State: "30 (disconnected)"}
+
+	return nil
+}
+
+func (f *fakeNM) Device(_ context.Context, iface string) (nmcli.Device, error) {
+	if iface != "wlan0" {
+		return nmcli.Device{Name: iface}, nil
+	}
+
+	return f.dev, nil
+}
+
+type fakeSys struct {
+	stations int
+	rules    []bool
+}
+
+func (f *fakeSys) Stations(context.Context, string) (int, error) { return f.stations, nil }
+
+func (f *fakeSys) PortalRule(_ context.Context, on bool, _, _ string, _ int) error {
+	f.rules = append(f.rules, on)
+
+	return nil
+}
+
+func cfg() config.Travel {
+	c := config.Default().Travel
+	c.FallbackAfter = time.Minute
+	c.Retry = 3 * time.Minute
+
+	return c
+}
+
+func TestSetupNetworkComesUpAfterFallback(t *testing.T) {
+	t.Parallel()
+
+	nm := &fakeNM{dev: nmcli.Device{State: "30 (disconnected)"}}
+	m := travel.New(cfg(), nm, &fakeSys{})
+	start := time.Now()
+
+	m.Step(t.Context(), start.Add(30*time.Second))
+
+	if slices.Contains(nm.calls, "up didban-setup") {
+		t.Fatal("setup network came up before FallbackAfter")
+	}
+
+	m.Step(t.Context(), start.Add(61*time.Second))
+
+	if !slices.Contains(nm.calls, "up didban-setup") {
+		t.Fatalf("setup network did not come up: %v", nm.calls)
+	}
+
+	m.Step(t.Context(), start.Add(62*time.Second))
+
+	if s := m.State(); s.Mode != travel.ModeSetup || s.Address() != "10.82.0.1" {
+		t.Errorf("state = %s at %s, want setup at 10.82.0.1", s.Mode, s.Address())
+	}
+}
+
+func TestJoinedUplinkNeverFallsBack(t *testing.T) {
+	t.Parallel()
+
+	nm := &fakeNM{dev: nmcli.Device{State: "100 (connected)", Connection: "Phone", Addresses: []string{"192.168.43.5/24"}}}
+	m := travel.New(cfg(), nm, &fakeSys{})
+
+	m.Step(t.Context(), time.Now().Add(10*time.Minute))
+
+	s := m.State()
+	if s.Mode != travel.ModeUplink || len(nm.calls) != 0 || s.UplinkAddress() != "192.168.43.5" || s.Address() != "10.81.0.1" {
+		t.Errorf("mode %s, calls %v, uplink %s, address %s", s.Mode, nm.calls, s.UplinkAddress(), s.Address())
+	}
+}
+
+func TestSetupStepsDownOnlyWhenIdleAndSomethingIsSaved(t *testing.T) {
+	t.Parallel()
+
+	nm := &fakeNM{dev: nmcli.Device{State: "100 (connected)", Connection: "didban-setup"}}
+	sys := &fakeSys{stations: 1}
+	m := travel.New(cfg(), nm, sys)
+	start := time.Now()
+
+	m.Step(t.Context(), start.Add(4*time.Minute))
+
+	if len(nm.calls) != 0 {
+		t.Fatalf("stepped down with nothing saved: %v", nm.calls)
+	}
+
+	nm.saved = []nmcli.Network{{UUID: "u1", SSID: "Phone"}}
+	m.Step(t.Context(), start.Add(5*time.Minute))
+
+	if len(nm.calls) != 0 {
+		t.Fatalf("stepped down with a client on it: %v", nm.calls)
+	}
+
+	sys.stations = 0
+	m.Step(t.Context(), start.Add(6*time.Minute))
+
+	if !slices.Equal(nm.calls, []string{"down didban-setup"}) {
+		t.Errorf("calls = %v, want one step down", nm.calls)
+	}
+}
+
+func TestAddLeavesSetupAndJoins(t *testing.T) {
+	t.Parallel()
+
+	nm := &fakeNM{dev: nmcli.Device{State: "100 (connected)", Connection: "didban-setup"}}
+	m := travel.New(cfg(), nm, &fakeSys{})
+	m.Step(t.Context(), time.Now())
+
+	if err := m.Add(t.Context(), "Phone", "short", 10); err == nil {
+		t.Fatal("a 5-character key was accepted")
+	}
+
+	if err := m.Add(t.Context(), " Phone ", "password1", 10); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"add Phone", "down didban-setup", "up u-Phone"}
+	if !slices.Equal(nm.calls, want) {
+		t.Errorf("calls = %v, want %v", nm.calls, want)
+	}
+}
+
+func TestPortalOpensOnceAndCloses(t *testing.T) {
+	t.Parallel()
+
+	sys := &fakeSys{}
+	m := travel.New(cfg(), &fakeNM{}, sys)
+
+	end, err := m.Portal(t.Context(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if d := time.Until(end); d > 15*time.Minute || d < 14*time.Minute {
+		t.Errorf("window = %v, want the 15-minute cap", d)
+	}
+
+	if _, err := m.Portal(t.Context(), 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	if m.State().PortalUntil == nil {
+		t.Fatal("no portal end in the state")
+	}
+
+	m.EndPortal(t.Context())
+
+	if !slices.Equal(sys.rules, []bool{true, false}) || m.State().PortalUntil != nil {
+		t.Errorf("rules = %v, portal = %v", sys.rules, m.State().PortalUntil)
+	}
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Travel node: the LAN may leave only through the tunnel (fail-closed rule)
+DefaultDependencies=no
+Before=network-pre.target pasadizo-travel.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/travel-routes policy-up
+ExecStop=/usr/local/sbin/travel-routes policy-down
+
+[Install]
+WantedBy=multi-user.target

@@ -24,6 +24,7 @@ import (
 	"github.com/1995parham-me/didban/internal/infra/station"
 	"github.com/1995parham-me/didban/internal/infra/web"
 	"github.com/1995parham-me/didban/internal/sensor"
+	"github.com/1995parham-me/didban/internal/travel"
 	"github.com/1995parham-me/didban/internal/tunnel"
 )
 
@@ -74,7 +75,10 @@ type server struct {
 	host    string
 	beeping sync.Mutex
 	tunnel  *tunnel.Watcher // nil when the tunnel is not configured
+	travel  *travel.Manager // nil when the node is not a travel node
 	oled    bool
+	// page is the OLED screen the joystick chose: 0 is the first.
+	page atomic.Int32
 	// ledState is the LED's current pattern name; empty without an LED.
 	ledState atomic.Value
 }
@@ -92,6 +96,7 @@ type status struct {
 	RTCDriftSeconds *float64              `json:"rtc_drift_seconds,omitempty"`
 	Joystick        *sensor.JoystickState `json:"joystick,omitempty"`
 	Tunnel          bool                  `json:"tunnel"`
+	Travel          bool                  `json:"travel"`
 	LED             string                `json:"led,omitempty"`
 }
 
@@ -143,6 +148,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/tunnel/history", s.tunnelHistory)
 	mux.HandleFunc("POST /lcd", s.lcd)
 
+	if s.travel != nil {
+		s.travelRoutes(mux)
+	}
+
 	mux.Handle("GET /metrics", promhttp.HandlerFor(s.reg, promhttp.HandlerOpts{}))
 
 	return mux
@@ -168,6 +177,7 @@ func (s *server) status(w http.ResponseWriter, _ *http.Request) {
 		Sensors:     s.st.Sensors(),
 		Reading:     s.now.get(),
 		Tunnel:      s.tunnel != nil,
+		Travel:      s.travel != nil,
 	}
 
 	body.Sensors["oled"] = s.oled
@@ -264,6 +274,12 @@ func (s *server) watchJoystick(ctx context.Context) {
 		for _, k := range pressed {
 			s.coll.Press(k)
 			slog.InfoContext(ctx, "joystick", "key", k)
+
+			switch k {
+			case sensor.KeyLeft, sensor.KeyRight:
+				s.page.Store(1 - s.page.Load())
+			case sensor.KeyUp, sensor.KeyDown, sensor.KeyCenter:
+			}
 		}
 
 		if len(pressed) > 0 && s.cfg.Joystick.Beep && s.beeping.TryLock() {

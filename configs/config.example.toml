@@ -85,3 +85,24 @@ api = "http://127.0.0.1:9099"
 secret = ""
 selector = "tunnel"
 poll = "2s"
+
+[travel]
+# The travel node (README "Travel node"): didban watches the uplink through
+# NetworkManager, brings up the setup access point when no saved network is
+# in range for fallback_after, steps it down every retry when nobody uses it,
+# and opens the portal window (an ip rule at portal_pref that sends
+# lan_subnet through the main table) for up to portal_max. Only the networks
+# in allow may open the page or the API. Needs root (nmcli, ip rule).
+enabled = false
+uplink = "wlan0"
+setup_connection = "didban-setup"
+setup_address = "10.82.0.1"
+lan_bridge = "br0"
+lan_address = "10.81.0.1"
+lan_subnet = "10.81.0.0/24"
+portal_pref = 90
+portal_max = "15m"
+fallback_after = "1m"
+retry = "3m"
+poll = "5s"
+allow = ["127.0.0.0/8", "10.81.0.0/24", "10.82.0.0/24"]

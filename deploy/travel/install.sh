@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Turn a Raspberry Pi with DietPi (or Debian) into the travel node. Run it as
+# root on the Pi, from this directory:
+#
+#   sudo ./install.sh --pasadizo pasadizo-<version>-linux-arm64.tar.gz \
+#       --didban ./didban --rules ./rules
+#
+# Before it runs, /etc/didban/travel.env must exist (see travel.env.example).
+# --rules is a directory with geoip-ir.srs and geosite-category-ir.srs (the
+# SagerNet rule sets); the Pi does not download anything from GitHub itself.
+#
+# It is safe to run again: every file is replaced and every NetworkManager
+# profile it owns is made again. NetworkManager takes over eth0 and wlan0 at
+# the next boot, so reboot when it is done.
+#
+# WARNING: after the reboot eth0 is a port of the LAN bridge, and the bridge
+# hands out addresses (DHCP). Do not leave eth0 in a network that has its own
+# DHCP server, such as the house LAN.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ENV=/etc/didban/travel.env
+
+usage() {
+	echo "usage: $0 --pasadizo <archive.tar.gz> --didban <binary> --rules <dir>" >&2
+	exit 2
+}
+
+PASADIZO="" DIDBAN="" RULES=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--pasadizo) PASADIZO="${2:-}" && shift 2 ;;
+	--didban) DIDBAN="${2:-}" && shift 2 ;;
+	--rules) RULES="${2:-}" && shift 2 ;;
+	*) usage ;;
+	esac
+done
+[ -n "$PASADIZO" ] && [ -n "$DIDBAN" ] && [ -n "$RULES" ] || usage
+[ "$(id -u)" -eq 0 ] || { echo "run as root" >&2 && exit 1; }
+[ -r "$ENV" ] || { echo "$ENV is missing; start from travel.env.example" >&2 && exit 1; }
+
+set -a
+# shellcheck source-path=SCRIPTDIR source=travel.env.example
+. "$ENV"
+set +a
+chmod 600 "$ENV"
+
+step() { printf '== %s\n' "$*"; }
+
+step "packages"
+apt-get install -y -qq --no-install-recommends network-manager iw gettext-base >/dev/null
+
+step "the old chopper tunnel service, if it is still here"
+systemctl disable --now sing-box-tun tun-failover 2>/dev/null || true
+/usr/local/sbin/tun-routes down 2>/dev/null || true
+rm -rf /etc/systemd/system/sing-box-tun.service /etc/systemd/system/tun-failover.service \
+	/usr/local/sbin/tun-routes /usr/local/sbin/tun-failover /etc/sing-box-tun /etc/sysctl.d/99-tunnel.conf
+
+step "forwarding, and loose reverse-path checks (replies come back on the TUN)"
+cat >/etc/sysctl.d/90-travel.conf <<'SYSCTL'
+net.ipv4.ip_forward = 1
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2
+SYSCTL
+sysctl -q --system
+
+step "pasadizo"
+getent passwd pasadizo >/dev/null || useradd --system --no-create-home --shell /usr/sbin/nologin pasadizo
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+tar -xzf "$PASADIZO" -C "$tmp"
+install -m 0755 "$tmp/pasadizo" /usr/local/bin/pasadizo
+install -d -m 0750 -o root -g pasadizo /etc/pasadizo-travel /etc/pasadizo-travel/rules
+install -m 0640 -o root -g pasadizo "$RULES/geoip-ir.srs" "$RULES/geosite-category-ir.srs" /etc/pasadizo-travel/rules/
+# Only the TRAVEL_ variables are replaced, so nothing else in the JSON moves.
+envsubst "$(compgen -v TRAVEL_ | sed 's/^/$/' | tr '\n' ' ')" <"$HERE/pasadizo-travel.json" >"$tmp/config.json"
+/usr/local/bin/pasadizo check -c "$tmp/config.json"
+install -m 0640 -o root -g pasadizo "$tmp/config.json" /etc/pasadizo-travel/config.json
+
+step "didban"
+install -m 0755 "$DIDBAN" /usr/local/bin/didban
+install -d -m 0755 /etc/didban
+install -m 0644 "$HERE/didban.toml" /etc/didban/didban.toml
+printf 'DIDBAN_TUNNEL__SECRET=%s\n' "$TRAVEL_CLASH_SECRET" >/etc/didban/didban.env
+chmod 600 /etc/didban/didban.env
+
+step "units"
+install -m 0755 "$HERE/travel-routes" /usr/local/sbin/travel-routes
+install -m 0644 "$HERE/travel-policy.service" "$HERE/pasadizo-travel.service" "$HERE/didban.service" /etc/systemd/system/
+systemctl daemon-reload
+
+step "NetworkManager"
+install -d -m 0755 /etc/NetworkManager/conf.d /etc/NetworkManager/dnsmasq-shared.d
+install -m 0644 "$HERE/nm-didban.conf" /etc/NetworkManager/conf.d/didban.conf
+install -m 0644 "$HERE/dnsmasq-shared.conf" /etc/NetworkManager/dnsmasq-shared.d/didban.conf
+systemctl enable --now NetworkManager
+
+profile() {
+	local name="$1"
+	shift
+	nmcli -t -f NAME connection show | grep -qxF "$name" && nmcli connection delete "$name" >/dev/null
+	nmcli connection add con-name "$name" "$@" >/dev/null
+}
+
+profile lan-bridge type bridge ifname "$TRAVEL_LAN_BRIDGE" bridge.stp no \
+	ipv4.method shared ipv4.addresses "$TRAVEL_LAN_ADDRESS" ipv6.method disabled \
+	connection.autoconnect yes
+profile lan-eth0 type ethernet ifname eth0 \
+	connection.controller "$TRAVEL_LAN_BRIDGE" connection.port-type bridge connection.autoconnect yes
+# The LAN's own Wi-Fi on the USB dongle; it comes up whenever the dongle is in.
+profile lan-wifi type wifi ifname "$TRAVEL_LAN_WIFI_IFACE" ssid "$TRAVEL_LAN_SSID" \
+	802-11-wireless.mode ap 802-11-wireless.band bg \
+	wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$TRAVEL_LAN_PSK" \
+	connection.controller "$TRAVEL_LAN_BRIDGE" connection.port-type bridge connection.autoconnect yes
+# The setup network on the built-in radio; didban brings it up and down.
+profile didban-setup type wifi ifname "$TRAVEL_UPLINK_IFACE" ssid "$TRAVEL_SETUP_SSID" \
+	802-11-wireless.mode ap 802-11-wireless.band bg \
+	wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$TRAVEL_SETUP_PSK" \
+	ipv4.method shared ipv4.addresses "$TRAVEL_SETUP_ADDRESS" ipv6.method disabled \
+	connection.autoconnect no
+if [ -n "${TRAVEL_UPLINK_SSID:-}" ]; then
+	args=(type wifi ifname "$TRAVEL_UPLINK_IFACE" ssid "$TRAVEL_UPLINK_SSID"
+		connection.autoconnect yes connection.autoconnect-priority "${TRAVEL_UPLINK_PRIORITY:-10}")
+	[ -n "${TRAVEL_UPLINK_PSK:-}" ] && args+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$TRAVEL_UPLINK_PSK")
+	profile "$TRAVEL_UPLINK_SSID" "${args[@]}"
+fi
+
+step "ifupdown keeps only the loopback from the next boot"
+if [ ! -e /etc/network/interfaces.before-travel ]; then
+	cp -a /etc/network/interfaces /etc/network/interfaces.before-travel
+	[ -d /etc/network/interfaces.d ] && cp -a /etc/network/interfaces.d /etc/network/interfaces.d.before-travel
+fi
+rm -f /etc/network/interfaces.d/eth0.conf /etc/network/interfaces.d/wlan0.conf
+cat >/etc/network/interfaces <<'IFACES'
+# The travel node: NetworkManager owns eth0, wlan0 and the LAN bridge
+# (didban deploy/travel/install.sh). The old file is interfaces.before-travel.
+auto lo
+iface lo inet loopback
+IFACES
+
+step "services"
+systemctl enable travel-policy pasadizo-travel didban
+systemctl restart travel-policy pasadizo-travel
+systemctl is-active travel-policy pasadizo-travel
+
+cat <<'DONE'
+== done
+Reboot to hand eth0 and wlan0 to NetworkManager: systemctl reboot
+WARNING: unplug eth0 from any network with its own DHCP server first; after
+the reboot the LAN bridge hands out 10.81.0.0/24 on it.
+DONE

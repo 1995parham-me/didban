@@ -1,0 +1,39 @@
+[Unit]
+Description=Pasadizo client on a TUN -- the travel node's tunnel home
+Documentation=https://github.com/1995parham-me/didban
+After=network-online.target nss-lookup.target travel-policy.service
+Wants=network-online.target travel-policy.service
+
+[Service]
+Type=simple
+User=pasadizo
+Group=pasadizo
+ExecStart=/usr/local/bin/pasadizo -D /var/lib/pasadizo-travel -c /etc/pasadizo-travel/config.json run
+# `+` runs it as root; the service user cannot touch routing tables.
+ExecStartPost=+/usr/local/sbin/travel-routes tun-up
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5s
+
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+DeviceAllow=/dev/net/tun rw
+NoNewPrivileges=true
+LimitNOFILE=65535
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+ProtectClock=true
+ProtectHostname=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+StateDirectory=pasadizo-travel
+
+[Install]
+WantedBy=multi-user.target

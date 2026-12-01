@@ -52,7 +52,14 @@ func (s *server) drawOLED(ctx context.Context, d *ssd1306.Display) {
 			snap = &t
 		}
 
-		img := oledScreen(now.In(s.cfg.Location()), s.now.get(), snap, s.msg.active(now))
+		var img *image.Gray
+
+		switch {
+		case s.travel != nil && s.page.Load() == 0 && s.msg.active(now) == nil:
+			img = travelScreen(now.In(s.cfg.Location()), s.travel.State(), snap, temperature(s.now.get()))
+		default:
+			img = oledScreen(now.In(s.cfg.Location()), s.now.get(), snap, s.msg.active(now))
+		}
 
 		if err := d.Show(img); err != nil {
 			if !failing {
@@ -83,7 +90,7 @@ func (s *server) drawOLED(ctx context.Context, d *ssd1306.Display) {
 // POST /lcd replaces the screen while it lasts. The whole screen moves by a
 // pixel each minute, so no pixel stays lit for days (OLEDs burn in).
 func oledScreen(now time.Time, r *sensor.Reading, t *tunnel.Snapshot, msg []string) *image.Gray {
-	img := image.NewGray(image.Rect(0, 0, ssd1306.Width, ssd1306.Height))
+	img := blankScreen()
 	shift := now.Minute() % 3
 
 	if msg != nil {
@@ -96,18 +103,7 @@ func oledScreen(now time.Time, r *sensor.Reading, t *tunnel.Snapshot, msg []stri
 		return img
 	}
 
-	temp := ""
-
-	if r != nil {
-		switch {
-		case len(r.Probes) > 0:
-			temp = fmt.Sprintf("%.1f C", r.Probes[0].Celsius)
-		case r.TemperatureC != nil:
-			temp = fmt.Sprintf("%.1f C", *r.TemperatureC)
-		}
-	}
-
-	oledText(img, shift, 0, spread(now.Format("15:04:05"), temp), false)
+	oledText(img, shift, 0, spread(now.Format("15:04:05"), temperature(r)), false)
 
 	if t == nil {
 		if r != nil && r.PressurePa != nil {
@@ -125,15 +121,7 @@ func oledScreen(now time.Time, r *sensor.Reading, t *tunnel.Snapshot, msg []stri
 	case t.FailOpen():
 		oledText(img, shift, 1, "FAIL-OPEN: direct", true)
 	default:
-		delay := ""
-
-		for _, e := range t.Exits {
-			if e.Active && e.DelayMS != nil && *e.DelayMS > 0 {
-				delay = fmt.Sprintf("%dms", *e.DelayMS)
-			}
-		}
-
-		oledText(img, shift, 1, spread(t.Exit, delay), false)
+		oledText(img, shift, 1, spread(t.Exit, activeDelay(t)), false)
 	}
 
 	if !t.OK {
@@ -144,6 +132,25 @@ func oledScreen(now time.Time, r *sensor.Reading, t *tunnel.Snapshot, msg []stri
 	oledText(img, shift, 3, spread("up   "+oledRate(t.UpBps), fmt.Sprintf("%d fl", len(t.Flows))), false)
 
 	return img
+}
+
+// blankScreen is an all-dark 128×64 image.
+func blankScreen() *image.Gray {
+	return image.NewGray(image.Rect(0, 0, ssd1306.Width, ssd1306.Height))
+}
+
+// temperature is the room probe's reading, else the BMP180's, else "".
+func temperature(r *sensor.Reading) string {
+	switch {
+	case r == nil:
+		return ""
+	case len(r.Probes) > 0:
+		return fmt.Sprintf("%.1f C", r.Probes[0].Celsius)
+	case r.TemperatureC != nil:
+		return fmt.Sprintf("%.1f C", *r.TemperatureC)
+	}
+
+	return ""
 }
 
 // oledText writes one row; inverted rows are a lit bar with dark text.

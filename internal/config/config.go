@@ -32,6 +32,33 @@ type Config struct {
 	Tunnel   Tunnel   `json:"tunnel"   koanf:"tunnel"`
 	OLED     OLED     `json:"oled"     koanf:"oled"`
 	LED      LED      `json:"led"      koanf:"led"`
+	Travel   Travel   `json:"travel"   koanf:"travel"`
+}
+
+// Travel turns the Pi into a pocket router (the travel node): Uplink joins a
+// saved Wi-Fi through NetworkManager, and when none is in range for
+// FallbackAfter, the profile SetupConnection (an access point on the same
+// radio) comes up so the page can be reached at SetupAddress. Every Retry
+// without a client on the setup network, the access point steps down once to
+// look for a saved network again. The LAN is the bridge LANBridge at
+// LANAddress. Portal mode adds an ip rule at PortalPref that sends LANSubnet
+// through the main table, so one hotel login page can be reached without the
+// tunnel. Allow lists the networks that may change anything; everyone else
+// only reads.
+type Travel struct {
+	Enabled         bool          `json:"enabled"          koanf:"enabled"`
+	Uplink          string        `json:"uplink"           koanf:"uplink"`
+	SetupConnection string        `json:"setup_connection" koanf:"setup_connection"`
+	SetupAddress    string        `json:"setup_address"    koanf:"setup_address"`
+	LANBridge       string        `json:"lan_bridge"       koanf:"lan_bridge"`
+	LANAddress      string        `json:"lan_address"      koanf:"lan_address"`
+	LANSubnet       string        `json:"lan_subnet"       koanf:"lan_subnet"`
+	PortalPref      int           `json:"portal_pref"      koanf:"portal_pref"`
+	PortalMax       time.Duration `json:"portal_max"       koanf:"portal_max"`
+	FallbackAfter   time.Duration `json:"fallback_after"   koanf:"fallback_after"`
+	Retry           time.Duration `json:"retry"            koanf:"retry"`
+	Poll            time.Duration `json:"poll"             koanf:"poll"`
+	Allow           []string      `json:"allow"            koanf:"allow"`
 }
 
 // OLED is the 128×64 SSD1306 on SPI: the port and the data/command and reset
@@ -156,6 +183,14 @@ func Default() Config {
 		OLED:     OLED{Enabled: true, SPI: "/dev/spidev0.0", DC: "GPIO16", Reset: "GPIO19", Contrast: 0x7F},
 		LED:      LED{Enabled: true, Pin: "GPIO26"},
 		Tunnel:   Tunnel{Enabled: false, API: "http://127.0.0.1:9099", Selector: "tunnel", Poll: 2 * time.Second},
+		Travel: Travel{
+			Enabled: false, Uplink: "wlan0",
+			SetupConnection: "didban-setup", SetupAddress: "10.82.0.1",
+			LANBridge: "br0", LANAddress: "10.81.0.1", LANSubnet: "10.81.0.0/24",
+			PortalPref: 90, PortalMax: 15 * time.Minute,
+			FallbackAfter: time.Minute, Retry: 3 * time.Minute, Poll: 5 * time.Second,
+			Allow: []string{"127.0.0.0/8", "10.81.0.0/24", "10.82.0.0/24"},
+		},
 	}
 }
 

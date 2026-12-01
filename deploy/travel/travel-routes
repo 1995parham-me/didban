@@ -1,0 +1,48 @@
+#!/bin/sh
+# Policy routing of the travel node: the LAN goes into the tunnel only.
+#   policy-up    the rule and a fail-closed `unreachable` default in the table
+#                (travel-policy.service, before anything else)
+#   policy-down  remove both
+#   tun-up       the default through the TUN once Pasadizo has made it
+#                (ExecStartPost of pasadizo-travel; the kernel drops the
+#                route by itself when the device goes away)
+# Settings come from /etc/didban/travel.env (TRAVEL_LAN_SUBNET, ...).
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# shellcheck source=/dev/null
+[ -r /etc/didban/travel.env ] && . /etc/didban/travel.env
+
+SUBNET=${TRAVEL_LAN_SUBNET:-10.81.0.0/24}
+IIF=${TRAVEL_LAN_BRIDGE:-br0}
+TUN=sbtr0
+TABLE=${TRAVEL_TABLE:-2081}
+PREF=${TRAVEL_RULE_PREF:-100}
+
+case "${1:-}" in
+policy-up)
+	while ip rule del pref "$PREF" 2>/dev/null; do :; done
+	ip rule add pref "$PREF" from "$SUBNET" iif "$IIF" lookup "$TABLE"
+	ip route replace unreachable default table "$TABLE" metric 4000
+	;;
+policy-down)
+	while ip rule del pref "$PREF" 2>/dev/null; do :; done
+	ip route del unreachable default table "$TABLE" metric 4000 2>/dev/null || true
+	;;
+tun-up)
+	i=0
+	until ip link show "$TUN" >/dev/null 2>&1; do
+		i=$((i + 1))
+		if [ "$i" -ge 60 ]; then
+			echo "$TUN did not appear within 30s" >&2
+			exit 1
+		fi
+		sleep 0.5
+	done
+	ip route replace default dev "$TUN" table "$TABLE" metric 100
+	;;
+*)
+	echo "usage: $0 policy-up|policy-down|tun-up" >&2
+	exit 2
+	;;
+esac

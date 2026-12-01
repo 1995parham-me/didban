@@ -15,6 +15,8 @@
 
 didban reads the sensors on a [Waveshare Pioneer600](https://www.waveshare.com/wiki/Pioneer600) HAT over I²C and shows them on a small status page and as Prometheus metrics: room temperature, air pressure, the real-time clock, and four analog inputs. It also draws a status screen on the HAT's OLED, shows a sing-box tunnel's state on LED1, sounds the buzzer, keeps the RTC set, and can drive an HD44780 character LCD when one is connected.
 
+On a Pi that goes on a trip, didban is also the [travel node](#travel-node): a pocket router that joins a phone's hotspot or a saved Wi-Fi, carries its own LAN through a tunnel home, and shows its state and address on the OLED.
+
 It is one static binary with no CGO and no external assets, so a `GOARCH=arm64` build copies straight onto the Pi. A dead or missing chip is logged and skipped; the other sensors keep reporting.
 
 ## Hardware
@@ -26,7 +28,7 @@ It is one static binary with no CGO and no external assets, so a `GOARCH=arm64` 
 | `0x48` | PCF8591 | 4 × 8-bit ADC channels, raw and scaled to volts |
 | `0x20` | PCF8574 | the **active-low buzzer** on bit 7, LED2 on bit 4, and the joystick's four directions on bits 0–3 (all active-low) |
 | BCM 20 | GPIO | the joystick's centre press, with a pull-up |
-| SPI0 CE0, BCM 16 (DC), BCM 19 (RST) | SSD1306 | the 128×64 OLED: clock, temperature, and the tunnel (exit, delay, throughput, flows) |
+| SPI0 CE0, BCM 16 (DC), BCM 19 (RST) | SSD1306 | the 128×64 OLED: clock, temperature, the tunnel (exit, delay, throughput, flows) and, on a travel node, the uplink and the page's address |
 | BCM 26 | LED1 | the tunnel light (see [LED1](#led1)) |
 | 1-Wire | DS18B20 | temperature probes, through the kernel's `w1-gpio` driver (optional; the board ships one loose) |
 
@@ -81,7 +83,9 @@ The charts are kept in memory, one point a minute, and start empty after a resta
 
 ### OLED
 
-The OLED is redrawn every second. Its four rows are the clock and temperature, the tunnel's exit and probe delay, the download rate, and the upload rate with the number of open flows. When the tunnel fails open or its API does not answer, the second row is a lit bar with dark text, so it shows from across the room. Without a tunnel, it shows the pressure instead. A message sent to `POST /lcd` replaces the screen while it lasts. The whole screen moves by one pixel each minute, so that no pixel stays lit for days: OLEDs burn in.
+The OLED is redrawn every second. Its four rows are the clock and temperature, the tunnel's exit and probe delay, the download rate, and the upload rate with the number of open flows. When the tunnel fails open or its API does not answer, the second row is a lit bar with dark text, so it shows from across the room. Without a tunnel, it shows the pressure instead. A message sent to `POST /lcd` replaces the screen while it lasts.
+
+On a [travel node](#travel-node) the first screen is the travel screen: the clock and temperature, the uplink (`wifi <name>`, or a lit `SETUP WIFI` or `searching wifi` bar), the page's address (`web 10.81.0.1`, or the setup network's address while it is up), and the tunnel's exit with its delay (a lit `TUNNEL DOWN` or `PORTAL 4m12s` bar when it is not carrying the LAN). The joystick's left and right keys switch between the travel screen and the tunnel screen above. The whole screen moves by one pixel each minute, so that no pixel stays lit for days: OLEDs burn in.
 
 ### LED1
 
@@ -111,8 +115,18 @@ The page reads a small JSON API, which other tools can use too:
 | `POST /api/beep` | `{"count": 1}` (1–5) sounds the buzzer. It needs `Content-Type: application/json`, so a page on another site cannot trigger it, and answers 409 while a beep is still sounding |
 | `POST /lcd` | a message for the LCD (see above) |
 | `GET /metrics` | Prometheus |
+| `GET /api/travel` | travel node: the mode (`uplink`, `setup`, `searching`), the uplink and LAN devices, the saved networks and the portal window (404 without `[travel]`) |
+| `GET /api/travel/scan` | travel node: the networks the uplink radio sees, strongest first |
+| `POST /api/travel/networks` | travel node: `{"ssid": "...", "psk": "...", "priority": 10}` saves a network and joins it |
+| `POST /api/travel/networks/{uuid}/connect` | travel node: join a saved network now |
+| `PUT /api/travel/networks/{uuid}/priority` | travel node: `{"priority": 20}`; the highest priority in range wins |
+| `DELETE /api/travel/networks/{uuid}` | travel node: forget a saved network |
+| `POST /api/travel/portal` | travel node: `{"minutes": 5}` opens the portal window (1–15 min) |
+| `DELETE /api/travel/portal` | travel node: close the portal window now |
 
-didban has no login. Keep the port inside the house, or put a reverse proxy with an allow-list in front of it.
+Every POST, PUT and DELETE needs `Content-Type: application/json`, so a page on another site cannot send one.
+
+didban has no login. In the house, keep the port inside the house, or put a reverse proxy with an allow-list in front of it. On a travel node, didban answers only the networks in `[travel] allow` (the LAN, the setup network and the Pi itself) and refuses everyone on the uplink.
 
 ## Metrics
 
@@ -133,7 +147,7 @@ Scrape it like any exporter:
 scrape_configs:
   - job_name: didban
     static_configs:
-      - targets: ["chopper.lan:9465"]
+      - targets: ["pi.lan:9465"]
 ```
 
 A few useful queries: `didban_temperature_celsius{sensor="bmp180"}` for the room, `didban_pressure_pascals / 100` for hPa, `deriv(didban_pressure_pascals[3h])` for a falling barometer.
@@ -167,6 +181,37 @@ WantedBy=multi-user.target
 
 The `gpio` group is for the joystick centre key (`/dev/gpiochip*`). The `i2c` group must own `/dev/i2c-*` (`SUBSYSTEM=="i2c-dev", GROUP="i2c", MODE="0660"` in a udev rule).
 
+## Travel node
+
+The travel node is a Pi 4 with the Pioneer600 that goes on trips. It joins a phone's hotspot or a saved Wi-Fi as its uplink, and every device on its LAN (a cable on eth0, or its own Wi-Fi from a USB dongle) gets the house's tunnelled path: everything goes through a [Pasadizo](https://github.com/pasadizo-net/pasadizo) client to the remote-access server at home, whose `travel` user is handed to the house's tunnel gateway, so the LAN leaves from the same exits, with the same Iran split, as the tunnelled Wi-Fi at home. Iranian destinations leave directly over the uplink.
+
+```text
+laptop ─ eth0 ┐                       ┌─ Iranian sites, directly
+phone ─ wlan1 ┴ br0 10.81.0.1 ─ sbtr0 ┤
+                                      └─ Hysteria 2, then Trojan/VLESS over WebSocket
+                                         (through a CDN, then direct) ─ home ─ exits
+             wlan0: the uplink (a phone's hotspot, a saved Wi-Fi), or the setup network
+```
+
+How it behaves:
+
+- **Uplink.** NetworkManager joins the saved network with the highest priority in range. Networks are added, ranked and forgotten on the page; the page's scan shows what is in range.
+- **Setup network.** When no saved network is in range for a minute, the built-in radio becomes an access point (named by `TRAVEL_SETUP_SSID`) at `10.82.0.1`, and the OLED says `SETUP WIFI` with that address. Join it from a phone, open the address, and save the hotspot. Every three minutes, when nobody is on it, the setup network steps down once to look for a saved network again.
+- **Fail-closed.** The LAN is policy-routed into the tunnel's TUN only (`travel-routes`), with an `unreachable` default behind it, so nothing from the LAN leaves over the uplink in the clear when the tunnel is down. DNS goes through Pasadizo too: NetworkManager's dnsmasq asks Pasadizo's `dns-in`, and a client that asks another server is answered by Pasadizo inside the tunnel.
+- **Portal mode.** A hotel or café login page cannot load through the tunnel. The page's *Portal 5 min* button adds an ip rule that lets the LAN go straight out for up to 15 minutes; it closes by itself.
+- **Access.** The page answers only the LAN, the setup network and the Pi; nobody on the uplink can open it.
+
+### Install
+
+`deploy/travel/` holds everything the Pi needs: `install.sh`, the Pasadizo client template `pasadizo-travel.json`, the units (`pasadizo-travel`, `travel-policy`, `didban`), `travel-routes`, the NetworkManager and dnsmasq drop-ins, didban's `didban.toml`, and `travel.env.example`.
+
+1. Start from DietPi (or Debian) on the Pi with SSH, an apt mirror that works where the Pi is, and `dtparam=spi=on` and `dtparam=i2c_arm=on` in `config.txt`.
+2. Write `/etc/didban/travel.env` from `travel.env.example`: the home server's names and the `travel` user's credentials, the LAN and setup Wi-Fi names and keys, and optionally the first uplink (for example the phone's hotspot). The credentials stay out of this repository.
+3. Copy `deploy/travel/`, a didban `linux/arm64` build (`just build-pi`), a Pasadizo `linux-arm64` release archive and a folder with `geoip-ir.srs` and `geosite-category-ir.srs` (the SagerNet rule sets) to the Pi, and run `sudo ./install.sh --pasadizo <archive> --didban ./didban --rules <folder>`.
+4. Unplug eth0 from any network with its own DHCP server, then reboot. From then on NetworkManager owns eth0, wlan0 and the bridge, and eth0 hands out `10.81.0.0/24`.
+
+The installer is safe to run again; it replaces every file and every NetworkManager profile it owns.
+
 ## Development
 
 ```sh
@@ -175,7 +220,7 @@ just lint    # golangci-lint (default: all)
 just build-pi
 ```
 
-The layout follows `cmd/` + `internal/{cmd,infra,sensor}`: one package per chip under `internal/infra`, `internal/infra/station` composes them, `internal/infra/web` embeds the status page, and `internal/sensor` holds the plain reading types and the chart history. The BMP180 compensation is tested against the worked example in the datasheet, and the DS3231 register encoding by a round trip.
+The layout follows `cmd/` + `internal/{cmd,infra,sensor}`: one package per chip under `internal/infra`, `internal/infra/station` composes them, `internal/infra/web` embeds the status page, and `internal/sensor` holds the plain reading types and the chart history. `internal/infra/nmcli` drives NetworkManager, `internal/travel` runs the travel node's uplink, setup network and portal window, and `deploy/travel/` sets up the Pi. The BMP180 compensation is tested against the worked example in the datasheet, and the DS3231 register encoding by a round trip.
 
 ## License
 

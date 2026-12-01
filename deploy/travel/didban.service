@@ -1,0 +1,20 @@
+[Unit]
+Description=didban -- the travel node: Wi-Fi uplink, setup network, portal, OLED and status page on :9465
+Documentation=https://github.com/1995parham-me/didban
+After=NetworkManager.service pasadizo-travel.service
+Wants=NetworkManager.service
+
+[Service]
+# Root: it drives NetworkManager (nmcli) and the portal's ip rule, besides the
+# HAT (I2C, SPI, GPIO). The page answers only the networks in travel.allow.
+ExecStart=/usr/local/bin/didban serve -c /etc/didban/didban.toml
+EnvironmentFile=/etc/didban/didban.env
+Restart=always
+RestartSec=5
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

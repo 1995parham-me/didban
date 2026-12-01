@@ -1,0 +1,112 @@
+{
+  "log": { "level": "warn", "timestamp": false },
+  "dns": {
+    "servers": [
+      { "type": "local", "tag": "dns-local" },
+      { "type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy" }
+    ],
+    "rules": [
+      { "domain_suffix": [".ir"], "server": "dns-local" },
+      { "rule_set": "geosite-category-ir", "server": "dns-local" }
+    ],
+    "final": "dns-remote",
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "sbtr0",
+      "mtu": 1500,
+      "address": ["172.19.81.1/30"],
+      "auto_route": false
+    },
+    { "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080 },
+    { "type": "direct", "tag": "dns-in", "listen": "127.0.0.1", "listen_port": 5353 }
+  ],
+  "outbounds": [
+    {
+      "type": "fallback",
+      "tag": "proxy",
+      "outbounds": ["hy2-home", "trojan-arvan", "vless-arvan", "trojan-direct", "vless-direct"],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "30s",
+      "timeout": "5s",
+      "idle_timeout": "30m",
+      "recover_after": 3
+    },
+    {
+      "type": "hysteria2",
+      "tag": "hy2-home",
+      "server": "${TRAVEL_HOME_ADDRESS}",
+      "server_port": 443,
+      "password": "${TRAVEL_HY2_PASSWORD}",
+      "up_mbps": 20,
+      "down_mbps": 60,
+      "tls": { "enabled": true, "server_name": "${TRAVEL_TLS_NAME}", "alpn": ["h3"] }
+    },
+    {
+      "type": "trojan",
+      "tag": "trojan-arvan",
+      "server": "${TRAVEL_ARVAN_NAME}",
+      "server_port": 443,
+      "password": "${TRAVEL_TROJAN_PASSWORD}",
+      "tls": { "enabled": true, "server_name": "${TRAVEL_ARVAN_NAME}", "utls": { "enabled": true, "fingerprint": "chrome" } },
+      "transport": { "type": "ws", "path": "${TRAVEL_TROJAN_PATH}" },
+      "multiplex": { "enabled": true, "protocol": "h2mux", "padding": false, "brutal": { "enabled": true, "up_mbps": 20, "down_mbps": 40 } }
+    },
+    {
+      "type": "vless",
+      "tag": "vless-arvan",
+      "server": "${TRAVEL_ARVAN_NAME}",
+      "server_port": 443,
+      "uuid": "${TRAVEL_VLESS_UUID}",
+      "tls": { "enabled": true, "server_name": "${TRAVEL_ARVAN_NAME}", "utls": { "enabled": true, "fingerprint": "chrome" } },
+      "transport": { "type": "ws", "path": "${TRAVEL_VLESS_PATH}", "max_early_data": 2048, "early_data_header_name": "Sec-WebSocket-Protocol" },
+      "multiplex": { "enabled": true, "protocol": "h2mux", "padding": false, "brutal": { "enabled": true, "up_mbps": 20, "down_mbps": 40 } }
+    },
+    {
+      "type": "trojan",
+      "tag": "trojan-direct",
+      "server": "${TRAVEL_DIRECT_NAME}",
+      "server_port": 443,
+      "password": "${TRAVEL_TROJAN_PASSWORD}",
+      "tls": { "enabled": true, "server_name": "${TRAVEL_TLS_NAME}", "utls": { "enabled": true, "fingerprint": "chrome" } },
+      "transport": { "type": "ws", "path": "${TRAVEL_TROJAN_PATH}", "headers": { "Host": "${TRAVEL_TLS_NAME}" } },
+      "multiplex": { "enabled": true, "protocol": "h2mux", "padding": false, "brutal": { "enabled": true, "up_mbps": 20, "down_mbps": 40 } }
+    },
+    {
+      "type": "vless",
+      "tag": "vless-direct",
+      "server": "${TRAVEL_DIRECT_NAME}",
+      "server_port": 443,
+      "uuid": "${TRAVEL_VLESS_UUID}",
+      "tls": { "enabled": true, "server_name": "${TRAVEL_TLS_NAME}", "utls": { "enabled": true, "fingerprint": "chrome" } },
+      "transport": { "type": "ws", "path": "${TRAVEL_VLESS_PATH}", "max_early_data": 2048, "early_data_header_name": "Sec-WebSocket-Protocol", "headers": { "Host": "${TRAVEL_TLS_NAME}" } },
+      "multiplex": { "enabled": true, "protocol": "h2mux", "padding": false, "brutal": { "enabled": true, "up_mbps": 20, "down_mbps": 40 } }
+    },
+    { "type": "direct", "tag": "direct" }
+  ],
+  "route": {
+    "rules": [
+      { "action": "sniff" },
+      { "inbound": ["dns-in"], "action": "hijack-dns" },
+      { "protocol": "dns", "action": "hijack-dns" },
+      { "ip_cidr": [${TRAVEL_HOME_NETWORKS}], "outbound": "proxy" },
+      { "ip_is_private": true, "outbound": "direct" },
+      { "domain_suffix": [".ir"], "outbound": "direct" },
+      { "rule_set": ["geosite-category-ir", "geoip-ir"], "outbound": "direct" }
+    ],
+    "rule_set": [
+      { "type": "local", "tag": "geosite-category-ir", "format": "binary", "path": "/etc/pasadizo-travel/rules/geosite-category-ir.srs" },
+      { "type": "local", "tag": "geoip-ir", "format": "binary", "path": "/etc/pasadizo-travel/rules/geoip-ir.srs" }
+    ],
+    "final": "proxy",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "dns-local"
+  },
+  "experimental": {
+    "cache_file": { "enabled": true, "path": "/var/lib/pasadizo-travel/cache.db" },
+    "clash_api": { "external_controller": "127.0.0.1:9099", "secret": "${TRAVEL_CLASH_SECRET}" }
+  }
+}

@@ -48,6 +48,51 @@
     </div>
   </section>
 
+  <section id="travel" hidden>
+    <h2 class="section"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9a15 15 0 0 1 20 0"/><path d="M5.5 12.5a10 10 0 0 1 13 0"/><path d="M9 16a5 5 0 0 1 6 0"/><circle cx="12" cy="19.5" r="1"/></svg>Travel node <span class="chip" id="trv-mode"></span></h2>
+    <div class="flash bad" id="travel-error" hidden></div>
+    <div class="tiles" aria-label="Travel node now">
+      <div class="tile">
+        <span class="label">Uplink</span>
+        <span class="value green long" id="trv-uplink">–</span>
+        <span class="sub" id="trv-uplink-sub">Wi-Fi</span>
+      </div>
+      <div class="tile">
+        <span class="label">This page</span>
+        <span class="value aqua long" id="trv-addr">–</span>
+        <span class="sub" id="trv-addr-sub">LAN</span>
+      </div>
+      <div class="tile">
+        <span class="label">Portal mode</span>
+        <span class="value yellow long" id="trv-portal">off</span>
+        <span class="sub">the LAN goes direct, without the tunnel</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <h2><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Saved networks <span class="muted small">highest priority first</span></h2>
+        <ul class="list" id="trv-saved"><li class="empty">No saved network.</li></ul>
+        <form class="addnet" id="trv-add" autocomplete="off">
+          <input name="ssid" placeholder="Network name" required maxlength="32">
+          <input name="psk" type="password" placeholder="Key (empty for open)" maxlength="63">
+          <input name="priority" type="number" value="10" min="-999" max="999" title="Priority: higher is tried first">
+          <button class="button" type="submit">Save and join</button>
+        </form>
+        <p class="muted small" id="trv-add-state"></p>
+      </div>
+      <div class="panel">
+        <h2><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Networks in range</h2>
+        <ul class="list" id="trv-scan"><li class="empty">Press Scan.</li></ul>
+        <div class="actions">
+          <button class="button" type="button" id="trv-scan-btn">Scan</button>
+          <button class="button" type="button" id="trv-portal-btn" title="Lets the LAN go straight out for 5 minutes, to log in to a hotel or café network">Portal 5 min</button>
+          <button class="button" type="button" id="trv-portal-end" hidden>End portal</button>
+          <span class="muted small" id="trv-act-state"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="tunnel" hidden>
     <h2 class="section"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V11a9 9 0 0 1 18 0v9"/><path d="M7 20v-8a5 5 0 0 1 10 0v8"/></svg>Tunnel <span class="chip" id="tun-led" hidden></span></h2>
     <div class="flash bad" id="tunnel-error" hidden></div>

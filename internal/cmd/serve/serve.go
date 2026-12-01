@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -19,8 +20,10 @@ import (
 	"github.com/1995parham-me/didban/internal/infra/clashapi"
 	"github.com/1995parham-me/didban/internal/infra/led"
 	"github.com/1995parham-me/didban/internal/infra/metrics"
+	"github.com/1995parham-me/didban/internal/infra/nmcli"
 	"github.com/1995parham-me/didban/internal/infra/ssd1306"
 	"github.com/1995parham-me/didban/internal/infra/station"
+	"github.com/1995parham-me/didban/internal/travel"
 	"github.com/1995parham-me/didban/internal/tunnel"
 )
 
@@ -69,12 +72,28 @@ func run(ctx context.Context, cmd *cli.Command) error {
 		go web.tunnel.Run(ctx, cfg.Tunnel.Poll)
 	}
 
+	var allow []netip.Prefix
+
+	if cfg.Travel.Enabled {
+		if allow, err = parseAllow(cfg.Travel.Allow); err != nil {
+			return err
+		}
+
+		web.travel = travel.New(cfg.Travel, nmcli.New(nmcli.Exec), travel.Host{})
+		go web.travel.Run(ctx)
+	}
+
+	handler := web.handler()
+	if web.travel != nil {
+		handler = allowOnly(allow, handler)
+	}
+
 	done := startOutputs(ctx, cfg, web)
 	defer done()
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Address,
-		Handler:           web.handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

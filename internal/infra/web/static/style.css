@@ -153,3 +153,10 @@ h2.section .icon { width: 18px; height: 18px; }
 @media (max-width: 560px) {
   .tile .value.long { font-size: 1.1rem; }
 }
+
+/* travel node */
+.addnet { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.addnet input { flex: 1 1 9rem; min-width: 0; padding: .5rem .8rem; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); color: var(--text); font: .9rem var(--font); }
+.addnet input[type=number] { flex: 0 0 5.5rem; }
+.addnet input:focus { outline: none; border-color: var(--pink); }
+.list .button.small { padding: .25rem .7rem; font-size: .8rem; }

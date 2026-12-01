@@ -1,5 +1,6 @@
-// didban status page: polls api/status, api/history and, when a tunnel is
-// configured, api/tunnel, and draws them.
+// didban status page: polls api/status, api/history and, when they are
+// configured, api/tunnel and api/travel, and draws them. On a travel node it
+// also saves and joins Wi-Fi networks and opens the portal window.
 // No libraries, so the page loads where no CDN is reachable.
 "use strict";
 
@@ -13,7 +14,7 @@ const HARDWARE = [
   ["buzzer", "PCF8574", "0x20", "buzzer (bit 7, active-low)"],
   ["joystick", "Joystick", "0x20 + GPIO 20", "5-way switch: directions on PCF8574 bits 0–3, centre on BCM 20"],
   ["ds18b20", "DS18B20", "1-Wire", "temperature probe (optional)"],
-  ["oled", "SSD1306", "SPI0 · DC 16 · RST 19", "128×64 OLED: clock, temperature, tunnel"],
+  ["oled", "SSD1306", "SPI0 · DC 16 · RST 19", "128×64 OLED: clock, temperature, tunnel; on a travel node the uplink and the page's address (joystick ◀ ▶ switches)"],
   ["led", "LED1", "GPIO 26", "tunnel light: steady up, flicker = data moving, slow blink = fail-open, double flash = API down"],
   ["lcd", "LCD", "", "character display (optional)"],
 ];
@@ -104,6 +105,7 @@ function renderStatus(s) {
   if (s.joystick) renderJoystick(s.joystick);
   $("joystick-panel").hidden = !(s.sensors || {}).joystick;
   $("tunnel").hidden = !s.tunnel;
+  $("travel").hidden = !s.travel;
   const LED = { "up": ["ok", "LED steady: up"], "busy": ["ok", "LED flickering: data moving"], "fail-open": ["bad", "LED slow blink: fail-open"], "api-down": ["bad", "LED double flash: API down"], "off": ["", "LED off"] };
   const [cls, text] = LED[s.led] || ["", ""];
   $("tun-led").className = `chip ${cls}`;
@@ -325,6 +327,114 @@ async function refreshTunnelHistory() {
   setTimeout(refreshTunnelHistory, 60e3);
 }
 
+// --- travel node ----------------------------------------------------------
+
+const MODE = { uplink: ["ok", "on Wi-Fi"], setup: ["warn", "setup Wi-Fi"], searching: ["bad", "searching"] };
+
+async function send(method, path, body) {
+  const res = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
+  return res.status === 204 ? null : res.json();
+}
+
+function renderTravel(t) {
+  const [cls, text] = MODE[t.mode] || ["", t.mode];
+  $("trv-mode").className = `chip ${cls}`;
+  $("trv-mode").textContent = text;
+  $("travel-error").hidden = !t.error;
+  $("travel-error").textContent = t.error ? `NetworkManager: ${t.error}` : "";
+
+  const up = t.uplink || {};
+  $("trv-uplink").textContent = t.mode === "uplink" ? up.connection : (t.mode === "setup" ? "setup network" : "none");
+  $("trv-uplink-sub").textContent = t.mode === "uplink"
+    ? `${(up.addresses || [])[0] || "no address"}${up.gateway ? ` · gateway ${up.gateway}` : ""}`
+    : (t.mode === "setup" ? `access point ${t.setup_connection} on ${up.name}` : "no saved network in range yet");
+  $("trv-addr").textContent = t.mode === "setup" ? t.setup_address : t.lan_address;
+  $("trv-addr-sub").textContent = t.mode === "setup" ? "on the setup network" : `on the LAN (${(t.lan || {}).name || "bridge"})`;
+
+  const until = t.portal_until ? new Date(t.portal_until) : null;
+  $("trv-portal").textContent = until ? `until ${fmtTime(until, true)}` : "off";
+  $("trv-portal-end").hidden = !until;
+
+  const rows = (t.saved || []).map((n) => {
+    const join = el("button", { class: "button small", type: "button" }, n.active ? "joined" : "join");
+    join.disabled = n.active;
+    join.addEventListener("click", () => act(() => send("POST", `api/travel/networks/${n.uuid}/connect`), `joining ${n.ssid}…`));
+    const prio = el("button", { class: "button small", type: "button", title: "Change the priority" }, `prio ${n.priority}`);
+    prio.addEventListener("click", () => {
+      const v = prompt(`Priority for ${n.ssid} (higher is tried first)`, n.priority);
+      if (v !== null && v.trim() !== "") act(() => send("PUT", `api/travel/networks/${n.uuid}/priority`, { priority: Number(v) }), "saved");
+    });
+    const forget = el("button", { class: "button small", type: "button" }, "forget");
+    forget.addEventListener("click", () => { if (confirm(`Forget ${n.ssid}?`)) act(() => send("DELETE", `api/travel/networks/${n.uuid}`), "forgotten"); });
+    return el("li", {}, el("span", { class: "name grow" }, n.ssid), prio, join, forget);
+  });
+  $("trv-saved").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, "No saved network. Add your phone's hotspot below.")]));
+}
+
+async function act(fn, done) {
+  const state = $("trv-act-state");
+  state.textContent = "…";
+  try {
+    await fn();
+    state.textContent = done;
+  } catch (e) {
+    state.textContent = e.message;
+  }
+  refreshTravelNow();
+  setTimeout(() => { state.textContent = ""; }, 5000);
+}
+
+async function scan() {
+  $("trv-scan").replaceChildren(el("li", { class: "empty" }, "Scanning…"));
+  try {
+    const seen = await getJSON("api/travel/scan");
+    const form = $("trv-add");
+    const rows = seen.map((n) => {
+      const pick = el("button", { class: "button small", type: "button" }, "use");
+      pick.addEventListener("click", () => { form.ssid.value = n.ssid; form.psk.focus(); });
+      return el("li", {}, el("span", { class: "name grow" }, `${n.in_use ? "● " : ""}${n.ssid}`), el("code", {}, `${n.signal}% ${n.security || "open"}`), pick);
+    });
+    $("trv-scan").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, "Nothing in range. On the setup network the radio sees little.")]));
+  } catch (e) {
+    $("trv-scan").replaceChildren(el("li", { class: "empty" }, e.message));
+  }
+}
+
+let travelTimer = 0;
+
+async function refreshTravelNow() {
+  clearTimeout(travelTimer);
+  if (last && last.travel) {
+    try {
+      renderTravel(await getJSON("api/travel"));
+    } catch {
+      // the status banner reports an unreachable daemon.
+    }
+  }
+  travelTimer = setTimeout(refreshTravelNow, 4000);
+}
+
+function setupTravel() {
+  $("trv-scan-btn").addEventListener("click", scan);
+  $("trv-portal-btn").addEventListener("click", () => act(() => send("POST", "api/travel/portal", { minutes: 5 }), "portal open: log in now"));
+  $("trv-portal-end").addEventListener("click", () => act(() => send("DELETE", "api/travel/portal"), "portal closed"));
+  $("trv-add").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const state = $("trv-add-state");
+    state.textContent = `saving ${f.ssid.value} and joining it… the page may drop for a moment`;
+    try {
+      await send("POST", "api/travel/networks", { ssid: f.ssid.value, psk: f.psk.value, priority: Number(f.priority.value) });
+      state.textContent = "joined";
+      f.reset();
+    } catch (e) {
+      state.textContent = e.message;
+    }
+    refreshTravelNow();
+  });
+}
+
 // --- liveness -------------------------------------------------------------
 
 function renderLive() {
@@ -481,6 +591,8 @@ document.addEventListener("DOMContentLoaded", () => {
   refreshHistory();
   refreshJoystick();
   refreshTunnel();
+  setupTravel();
+  setTimeout(refreshTravelNow, 500);
   setTimeout(refreshTunnelHistory, 1500);
   setInterval(renderLive, 1000);
 });
