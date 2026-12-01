@@ -119,9 +119,14 @@ profile lan-bridge type bridge ifname "$TRAVEL_LAN_BRIDGE" bridge.stp no \
 profile lan-eth0 type ethernet ifname eth0 \
 	connection.controller "$TRAVEL_LAN_BRIDGE" connection.port-type bridge connection.autoconnect yes
 # The LAN's own Wi-Fi on the USB dongle; it comes up whenever the dongle is in.
+# 5 GHz: with the RTL88x2BU (rtw88_8822bu) on 2.4 GHz the access point came
+# up but sent no beacon that any scan saw (2026-12-02), and 5 GHz keeps the
+# LAN off the band of a 2.4 GHz hotspot uplink. WPA2 with CCMP only.
 profile lan-wifi type wifi ifname "$TRAVEL_LAN_WIFI_IFACE" ssid "$TRAVEL_LAN_SSID" \
-	802-11-wireless.mode ap 802-11-wireless.band bg \
+	802-11-wireless.mode ap 802-11-wireless.band "${TRAVEL_LAN_WIFI_BAND:-a}" \
+	802-11-wireless.channel "${TRAVEL_LAN_WIFI_CHANNEL:-36}" \
 	wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$TRAVEL_LAN_PSK" \
+	wifi-sec.proto rsn wifi-sec.pairwise ccmp wifi-sec.group ccmp \
 	connection.controller "$TRAVEL_LAN_BRIDGE" connection.port-type bridge connection.autoconnect yes
 # The setup network on the built-in radio; didban brings it up and down.
 profile didban-setup type wifi ifname "$TRAVEL_UPLINK_IFACE" ssid "$TRAVEL_SETUP_SSID" \

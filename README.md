@@ -201,7 +201,7 @@ The `gpio` group is for the joystick centre key (`/dev/gpiochip*`). The `i2c` gr
 
 ## Travel node
 
-The travel node is a Pi 4 with the Pioneer600 that goes on trips. It joins a phone's hotspot or a saved Wi-Fi as its uplink, and every device on its LAN (a cable on eth0, or its own Wi-Fi from a USB dongle) gets the house's tunnelled path: everything goes through a [Pasadizo](https://github.com/pasadizo-net/pasadizo) client to the remote-access server at home, whose `travel` user is handed to the house's tunnel gateway, so the LAN leaves from the same exits, with the same Iran split, as the tunnelled Wi-Fi at home. Iranian destinations leave directly over the uplink.
+The travel node is a Pi 4 with the Pioneer600 that goes on trips. It joins a phone's hotspot or a saved Wi-Fi as its uplink, and every device on its LAN (a cable on eth0, or its own Wi-Fi, 5 GHz on channel 36, from a USB dongle; tested with a Realtek RTL88x2BU on the in-kernel `rtw88_8822bu` driver, whose access point sent no beacons on 2.4 GHz) gets the house's tunnelled path: everything goes through a [Pasadizo](https://github.com/pasadizo-net/pasadizo) client to the remote-access server at home, whose `travel` user is handed to the house's tunnel gateway, so the LAN leaves from the same exits, with the same Iran split, as the tunnelled Wi-Fi at home. Iranian destinations leave directly over the uplink.
 
 ```text
 laptop ─ eth0 ┐                       ┌─ Iranian sites, directly
