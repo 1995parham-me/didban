@@ -3,11 +3,9 @@
 # root on the Pi, from this directory:
 #
 #   sudo ./install.sh --pasadizo pasadizo-<version>-linux-arm64.tar.gz \
-#       --didban ./didban --rules ./rules
+#       --didban ./didban
 #
 # Before it runs, /etc/didban/travel.env must exist (see travel.env.example).
-# --rules is a directory with geoip-ir.srs and geosite-category-ir.srs (the
-# SagerNet rule sets); the Pi does not download anything from GitHub itself.
 #
 # It is safe to run again: every file is replaced and every NetworkManager
 # profile it owns is made again. NetworkManager takes over eth0 and wlan0 at
@@ -22,20 +20,19 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ENV=/etc/didban/travel.env
 
 usage() {
-	echo "usage: $0 --pasadizo <archive.tar.gz> --didban <binary> --rules <dir>" >&2
+	echo "usage: $0 --pasadizo <archive.tar.gz> --didban <binary>" >&2
 	exit 2
 }
 
-PASADIZO="" DIDBAN="" RULES=""
+PASADIZO="" DIDBAN=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--pasadizo) PASADIZO="${2:-}" && shift 2 ;;
 	--didban) DIDBAN="${2:-}" && shift 2 ;;
-	--rules) RULES="${2:-}" && shift 2 ;;
 	*) usage ;;
 	esac
 done
-[ -n "$PASADIZO" ] && [ -n "$DIDBAN" ] && [ -n "$RULES" ] || usage
+[ -n "$PASADIZO" ] && [ -n "$DIDBAN" ] || usage
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2 && exit 1; }
 [ -r "$ENV" ] || { echo "$ENV is missing; start from travel.env.example" >&2 && exit 1; }
 
@@ -70,8 +67,10 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 tar -xzf "$PASADIZO" -C "$tmp"
 install -m 0755 "$tmp/pasadizo" /usr/local/bin/pasadizo
-install -d -m 0750 -o root -g pasadizo /etc/pasadizo-travel /etc/pasadizo-travel/rules
-install -m 0640 -o root -g pasadizo "$RULES/geoip-ir.srs" "$RULES/geosite-category-ir.srs" /etc/pasadizo-travel/rules/
+install -d -m 0750 -o root -g pasadizo /etc/pasadizo-travel
+# No Iran split here: everything goes home, where the house's gateway splits
+# it exactly as for VLAN 80. The rule sets of the first version go.
+rm -rf /etc/pasadizo-travel/rules
 # Only the TRAVEL_ variables are replaced, so nothing else in the JSON moves.
 envsubst "$(compgen -v TRAVEL_ | sed 's/^/$/' | tr '\n' ' ')" <"$HERE/pasadizo-travel.json" >"$tmp/config.json"
 /usr/local/bin/pasadizo check -c "$tmp/config.json"

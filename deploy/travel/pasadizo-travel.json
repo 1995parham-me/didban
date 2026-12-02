@@ -3,13 +3,9 @@
   "dns": {
     "servers": [
       { "type": "local", "tag": "dns-local" },
-      { "type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy" }
+      { "type": "tcp", "tag": "dns-home", "server": "${TRAVEL_HOME_DNS}", "detour": "proxy" }
     ],
-    "rules": [
-      { "domain_suffix": [".ir"], "server": "dns-local" },
-      { "rule_set": "geosite-category-ir", "server": "dns-local" }
-    ],
-    "final": "dns-remote",
+    "final": "dns-home",
     "strategy": "ipv4_only"
   },
   "inbounds": [
@@ -93,13 +89,7 @@
       { "inbound": ["dns-in"], "action": "hijack-dns" },
       { "protocol": "dns", "action": "hijack-dns" },
       { "ip_cidr": [${TRAVEL_HOME_NETWORKS}], "outbound": "proxy" },
-      { "ip_is_private": true, "outbound": "direct" },
-      { "domain_suffix": [".ir"], "outbound": "direct" },
-      { "rule_set": ["geosite-category-ir", "geoip-ir"], "outbound": "direct" }
-    ],
-    "rule_set": [
-      { "type": "local", "tag": "geosite-category-ir", "format": "binary", "path": "/etc/pasadizo-travel/rules/geosite-category-ir.srs" },
-      { "type": "local", "tag": "geoip-ir", "format": "binary", "path": "/etc/pasadizo-travel/rules/geoip-ir.srs" }
+      { "ip_is_private": true, "outbound": "direct" }
     ],
     "final": "proxy",
     "auto_detect_interface": true,

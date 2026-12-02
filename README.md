@@ -201,13 +201,13 @@ The `gpio` group is for the joystick centre key (`/dev/gpiochip*`). The `i2c` gr
 
 ## Travel node
 
-The travel node is a Pi 4 with the Pioneer600 that goes on trips. It joins a phone's hotspot or a saved Wi-Fi as its uplink, and every device on its LAN (a cable on eth0, or its own Wi-Fi, 5 GHz on channel 36, from a USB dongle; tested with a Realtek RTL88x2BU on the in-kernel `rtw88_8822bu` driver, whose access point sent no beacons on 2.4 GHz) gets the house's tunnelled path: everything goes through a [Pasadizo](https://github.com/pasadizo-net/pasadizo) client to the remote-access server at home, whose `travel` user is handed to the house's tunnel gateway, so the LAN leaves from the same exits, with the same Iran split, as the tunnelled Wi-Fi at home. Iranian destinations leave directly over the uplink.
+The travel node is a Pi 4 with the Pioneer600 that goes on trips. It joins a phone's hotspot or a saved Wi-Fi as its uplink, and every device on its LAN (a cable on eth0, or its own Wi-Fi, 5 GHz on channel 36, from a USB dongle; tested with a Realtek RTL88x2BU on the in-kernel `rtw88_8822bu` driver, whose access point sent no beacons on 2.4 GHz) gets the house's tunnelled path: everything goes through a [Pasadizo](https://github.com/pasadizo-net/pasadizo) client to the remote-access server at home, whose `travel` user is handed to the house's tunnel gateway, so the LAN leaves exactly as the tunnelled Wi-Fi at home does: Iranian destinations from the house's own Iranian line, everything else from the tunnel's exits. Nothing but the tunnel itself leaves over the uplink.
 
 ```text
-laptop ─ eth0 ┐                       ┌─ Iranian sites, directly
-phone ─ wlan1 ┴ br0 10.81.0.1 ─ sbtr0 ┤
-                                      └─ Hysteria 2, then Trojan/VLESS over WebSocket
-                                         (through a CDN, then direct) ─ home ─ exits
+laptop ─ eth0 ┐
+phone ─ wlan1 ┴ br0 10.81.0.1 ─ sbtr0 ─ Hysteria 2, then Trojan/VLESS over WebSocket
+                                        (through a CDN, then direct) ─ home ─┬─ Iranian sites: the house's line
+                                                                             └─ the rest: the exits
              wlan0: the uplink (a phone's hotspot, a saved Wi-Fi), or the setup network
 ```
 
@@ -215,7 +215,7 @@ How it behaves:
 
 - **Uplink.** NetworkManager joins the saved network with the highest priority in range. Networks are added, ranked and forgotten on the page; the page's scan shows what is in range.
 - **Setup network.** When no saved network is in range for a minute, the built-in radio becomes an access point (named by `TRAVEL_SETUP_SSID`) at `10.82.0.1`, and the OLED says `SETUP WIFI` with that address. Join it from a phone, open the address, and save the hotspot. Every three minutes, when nobody is on it, the setup network steps down once to look for a saved network again.
-- **Fail-closed.** The LAN is policy-routed into the tunnel's TUN only (`travel-routes`), with an `unreachable` default behind it, so nothing from the LAN leaves over the uplink in the clear when the tunnel is down. DNS goes through Pasadizo too: NetworkManager's dnsmasq asks Pasadizo's `dns-in`, and a client that asks another server is answered by Pasadizo inside the tunnel.
+- **Fail-closed.** The LAN is policy-routed into the tunnel's TUN only (`travel-routes`), with an `unreachable` default behind it, so nothing from the LAN leaves over the uplink in the clear when the tunnel is down. DNS goes through Pasadizo too: NetworkManager's dnsmasq asks Pasadizo's `dns-in`, a client that asks another server is answered by Pasadizo, and Pasadizo asks the house's DNS (`TRAVEL_HOME_DNS`, over TCP: UDP did not pass the SOCKS hop into the gateway) through the tunnel, so names resolve exactly as at home. Only the home server's own names are resolved by the uplink's DNS, to reach it.
 - **Portal mode.** A hotel or café login page cannot load through the tunnel. The page's *Portal 5 min* button adds an ip rule that lets the LAN go straight out for up to 15 minutes; it closes by itself.
 - **Access.** The page answers only the LAN, the setup network and the Pi; nobody on the uplink can open it.
 
@@ -225,7 +225,7 @@ How it behaves:
 
 1. Start from DietPi (or Debian) on the Pi with SSH, an apt mirror that works where the Pi is, and `dtparam=spi=on` and `dtparam=i2c_arm=on` in `config.txt`.
 2. Write `/etc/didban/travel.env` from `travel.env.example`: the home server's names and the `travel` user's credentials, the LAN and setup Wi-Fi names and keys, and optionally the first uplink (for example the phone's hotspot). The credentials stay out of this repository.
-3. Copy `deploy/travel/`, a didban `linux/arm64` build (`just build-pi`), a Pasadizo `linux-arm64` release archive and a folder with `geoip-ir.srs` and `geosite-category-ir.srs` (the SagerNet rule sets) to the Pi, and run `sudo ./install.sh --pasadizo <archive> --didban ./didban --rules <folder>`.
+3. Copy `deploy/travel/`, a didban `linux/arm64` build (`just build-pi`), a Pasadizo `linux-arm64` release archive to the Pi, and run `sudo ./install.sh --pasadizo <archive> --didban ./didban`.
 4. Unplug eth0 from any network with its own DHCP server, then reboot. From then on NetworkManager owns eth0, wlan0 and the bridge, and eth0 hands out `10.81.0.0/24`.
 
 The installer is safe to run again; it replaces every file and every NetworkManager profile it owns.
