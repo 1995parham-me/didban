@@ -1,0 +1,51 @@
+#!/usr/sbin/nft -f
+# The travel node's firewall. install.sh fills in the TRAVEL_ values from
+# /etc/didban/travel.env and installs it as /etc/nftables.conf
+# (nftables.service loads it at boot).
+#
+# The uplink is somebody else's network (a hotel, a café, a phone's hotspot):
+# nothing on it may reach the node or the LAN behind it. The LAN reaches the
+# node and, through the policy routing (travel-routes), the tunnel only.
+flush ruleset
+
+define UPLINK = "${TRAVEL_UPLINK_IFACE}"
+define LAN_BRIDGE = "${TRAVEL_LAN_BRIDGE}"
+define TUN = "sbtr0"
+define LAN = ${TRAVEL_LAN_SUBNET}
+define SETUP = ${TRAVEL_SETUP_SUBNET}
+define SSH_FROM = { ${TRAVEL_SSH_FROM} }
+
+table inet travel {
+	# LAN packets that left by the uplink. Outside the portal mode the policy
+	# routing sends none there (a fail-closed `unreachable` instead), so this
+	# counter stays at 0; travel-selftest checks it.
+	counter lan-to-uplink {}
+
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iif lo accept
+		ct state established,related accept
+		ct state invalid drop
+		iifname $LAN_BRIDGE accept comment "the LAN: DHCP, DNS, didban, the check page, SSH"
+		iifname $UPLINK ip saddr $SETUP accept comment "the setup network, while the radio is its access point"
+		iifname $UPLINK udp sport 67 udp dport 68 accept comment "DHCP answers to the uplink"
+		iifname $UPLINK ip saddr $SSH_FROM tcp dport 22 accept comment "SSH from the house"
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related accept
+		ct state invalid drop
+		iifname $LAN_BRIDGE oifname $TUN accept comment "the LAN into the tunnel"
+		iifname $LAN_BRIDGE oifname $UPLINK ip saddr $LAN counter name lan-to-uplink accept comment "the portal mode only (didban's ip rule)"
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+	}
+
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname $UPLINK ip saddr $LAN masquerade comment "the portal mode: a captive portal sees the node's address"
+	}
+}

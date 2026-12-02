@@ -46,7 +46,7 @@ chmod 600 "$ENV"
 step() { printf '== %s\n' "$*"; }
 
 step "packages"
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends network-manager dnsmasq-base iw gettext-base >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends network-manager dnsmasq-base iw gettext-base nftables python3 curl >/dev/null
 
 step "the old chopper tunnel service, if it is still here"
 systemctl disable --now sing-box-tun tun-failover prometheus-node-exporter 2>/dev/null || true
@@ -93,8 +93,25 @@ if [ -n "$CHECK" ]; then
 	systemctl restart pasadizo-check
 fi
 
+step "firewall"
+# The uplink is somebody else's network: it reaches nothing but SSH from the
+# house networks, and cannot route into the LAN. The portal mode's NAT is here.
+export TRAVEL_SETUP_SUBNET="${TRAVEL_SETUP_SUBNET:-10.82.0.0/24}"
+export TRAVEL_SSH_FROM="${TRAVEL_SSH_FROM:-192.168.78.0/24, 192.168.80.0/24}"
+envsubst "$(compgen -v TRAVEL_ | sed 's/^/$/' | tr '\n' ' ')" <"$HERE/travel-firewall.nft" >"$tmp/nftables.conf"
+nft -c -f "$tmp/nftables.conf"
+install -m 0644 "$tmp/nftables.conf" /etc/nftables.conf
+systemctl enable nftables
+systemctl restart nftables
+
+step "accounts"
+# DietPi's own login keeps its SSH keys but loses its password: it has
+# passwordless sudo, and SSH takes keys only.
+getent passwd dietpi >/dev/null && passwd -l dietpi >/dev/null
+
 step "units"
 install -m 0755 "$HERE/travel-routes" /usr/local/sbin/travel-routes
+install -m 0755 "$HERE/travel-selftest" /usr/local/sbin/travel-selftest
 install -m 0644 "$HERE/travel-policy.service" "$HERE/pasadizo-travel.service" "$HERE/didban.service" /etc/systemd/system/
 systemctl daemon-reload
 
@@ -191,6 +208,8 @@ systemctl is-active travel-policy pasadizo-travel
 cat <<'DONE'
 == done
 Reboot to hand eth0 and wlan0 to NetworkManager: systemctl reboot
+After the reboot, check the node from a LAN client's place:
+  sudo travel-selftest --fail-closed
 WARNING: unplug eth0 from any network with its own DHCP server first; after
 the reboot the LAN bridge hands out 10.81.0.0/24 on it.
 DONE

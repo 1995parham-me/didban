@@ -1,0 +1,150 @@
+#!/bin/bash
+# Check the travel node from a LAN client's place: a network namespace joins
+# the LAN bridge as one more device, and every check runs from there.
+#
+#   sudo travel-selftest                 the checks that change nothing
+#   sudo travel-selftest --fail-closed   also stop the tunnel for a few seconds
+#                                        and check that nothing leaves
+#
+# It prints PASS or FAIL for each check and exits 1 when one fails.
+set -uo pipefail
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# shellcheck source=/dev/null
+[ -r /etc/didban/travel.env ] && . /etc/didban/travel.env
+BRIDGE=${TRAVEL_LAN_BRIDGE:-br0}
+UPLINK=${TRAVEL_UPLINK_IFACE:-wlan0}
+LAN_IP=${TRAVEL_LAN_ADDRESS:-10.81.0.1/24}
+GW=${LAN_IP%/*}
+# Below NetworkManager's DHCP range (.10 and up), so no lease collides.
+CLIENT=${GW%.*}.9
+NS=travel-selftest
+SOCKS=127.0.0.1:2080
+IPCHECK=https://api.ipify.org
+
+[ "$(id -u)" -eq 0 ] || {
+	echo "run as root" >&2
+	exit 1
+}
+FAIL_CLOSED=0
+[ "${1:-}" = "--fail-closed" ] && FAIL_CLOSED=1
+
+failed=0
+pass() { printf 'PASS  %s\n' "$*"; }
+fail() {
+	printf 'FAIL  %s\n' "$*"
+	failed=1
+}
+check() {
+	local what="$1"
+	shift
+	if "$@" >/dev/null 2>&1; then pass "$what"; else fail "$what"; fi
+}
+in_ns() { ip netns exec "$NS" "$@"; }
+leaked() { nft list counter inet travel lan-to-uplink 2>/dev/null | grep -oE 'packets [0-9]+' | cut -d' ' -f2; }
+
+# query NAME SERVER [tcp]: the first IPv4 address in the answer, from a
+# client in the namespace (no dig on the node).
+query() {
+	in_ns python3 -I - "$@" <<'PY'
+import random, socket, struct, sys
+name, server = sys.argv[1], sys.argv[2]
+tcp = len(sys.argv) > 3
+q = struct.pack(">HHHHHH", random.randrange(65536), 0x0100, 1, 0, 0, 0)
+q += b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0" + struct.pack(">HH", 1, 1)
+if tcp:
+    s = socket.create_connection((server, 53), timeout=8)
+    s.sendall(struct.pack(">H", len(q)) + q)
+    d = s.recv(4096)[2:]
+else:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(8)
+    s.sendto(q, (server, 53))
+    d = s.recv(4096)
+n = d[12:].index(0) + 12 + 5
+for _ in range(struct.unpack(">H", d[6:8])[0]):
+    if d[n] & 0xC0 == 0xC0:
+        n += 2
+    else:
+        while d[n]:
+            n += d[n] + 1
+        n += 1
+    t, _, _, ln = struct.unpack(">HHIH", d[n:n + 10])
+    if t == 1:
+        print(".".join(map(str, d[n + 10:n + 14])))
+        sys.exit(0)
+    n += 10 + ln
+sys.exit(1)
+PY
+}
+
+cleanup() {
+	ip netns del "$NS" 2>/dev/null
+	ip link del ts-br 2>/dev/null
+	rm -rf "/etc/netns/$NS"
+}
+trap cleanup EXIT
+cleanup
+
+ip netns add "$NS"
+ip link add ts-br type veth peer name ts-client
+ip link set ts-client netns "$NS"
+ip link set ts-br master "$BRIDGE" up
+in_ns ip link set lo up
+in_ns ip addr add "$CLIENT/24" dev ts-client
+in_ns ip link set ts-client up
+in_ns ip route add default via "$GW"
+mkdir -p "/etc/netns/$NS"
+echo "nameserver $GW" >"/etc/netns/$NS/resolv.conf"
+sleep 2
+
+echo "== services"
+for unit in travel-policy pasadizo-travel didban NetworkManager nftables; do
+	check "$unit is running" systemctl is-active --quiet "$unit"
+done
+check "the LAN rule sends the LAN to the tunnel table" sh -c "ip rule | grep -q 'lookup ${TRAVEL_TABLE:-2081}'"
+check "the tunnel table falls back to unreachable" sh -c "ip route show table ${TRAVEL_TABLE:-2081} | grep -q '^unreachable default'"
+
+echo "== the exit"
+before=$(leaked)
+tunnel_exit=$(curl -s -m 20 -x "socks5h://$SOCKS" "$IPCHECK")
+uplink_exit=$(curl -s -m 20 --interface "$UPLINK" "$IPCHECK")
+client_exit=$(in_ns curl -s -m 20 "$IPCHECK")
+echo "      tunnel $tunnel_exit, uplink $uplink_exit, LAN client $client_exit"
+if [ -n "$client_exit" ] && [ "$client_exit" = "$tunnel_exit" ]; then pass "the LAN client leaves by the tunnel's exit"; else fail "the LAN client leaves by the tunnel's exit"; fi
+if [ -n "$client_exit" ] && [ "$client_exit" != "$uplink_exit" ]; then pass "the LAN client does not show the uplink's address"; else fail "the LAN client does not show the uplink's address"; fi
+check "an Iranian site loads (through the house)" in_ns curl -s -m 20 -o /dev/null -f https://www.digikala.com/
+
+echo "== DNS"
+yt=$(query www.youtube.com "$GW")
+case "$yt" in
+"" | 10.10.34.*) fail "a filtered name is not forged ($yt)" ;;
+*) pass "a filtered name is not forged ($yt)" ;;
+esac
+check "a house name resolves (grafana.lan.1995parham.me)" query grafana.lan.1995parham.me "$GW"
+check "DNS to a foreign resolver by UDP goes through the tunnel" query www.example.com 8.8.8.8
+check "DNS to a foreign resolver by TCP goes through the tunnel" query www.example.com 1.1.1.1 tcp
+
+echo "== no way around the tunnel"
+check "no IPv6 route on the LAN" sh -c "! ip netns exec $NS ip -6 route get 2001:4860:4860::8888"
+after=$(leaked)
+if [ -n "$after" ] && [ "$after" = "$before" ]; then pass "no LAN packet left by the uplink (counter $after)"; else fail "no LAN packet left by the uplink (counter $before -> $after)"; fi
+check "the portal mode is off (no rule ${TRAVEL_PORTAL_PREF:-90})" sh -c "! ip rule | grep -qE '^${TRAVEL_PORTAL_PREF:-90}:'"
+
+if [ "$FAIL_CLOSED" = 1 ]; then
+	echo "== fail-closed (the tunnel stops for a few seconds)"
+	before=$(leaked)
+	systemctl stop pasadizo-travel
+	sleep 2
+	check "with the tunnel down, the LAN client reaches nothing" sh -c "! ip netns exec $NS curl -s -m 8 -o /dev/null $IPCHECK"
+	check "with the tunnel down, DNS answers nothing" sh -c "! ip netns exec $NS python3 -c 'import socket;s=socket.socket(2,2);s.settimeout(5);s.sendto(b\"x\",(\"8.8.8.8\",53));s.recv(9)'"
+	after=$(leaked)
+	if [ "$after" = "$before" ]; then pass "nothing left by the uplink while the tunnel was down"; else fail "packets left by the uplink while the tunnel was down ($before -> $after)"; fi
+	systemctl start pasadizo-travel
+	sleep 6
+	check "the tunnel is back" in_ns curl -s -m 20 -o /dev/null "$IPCHECK"
+fi
+
+echo
+if [ "$failed" = 0 ]; then echo "== all checks passed"; else echo "== some checks FAILED"; fi
+exit "$failed"
