@@ -30,6 +30,8 @@ FAIL_CLOSED=0
 [ "${1:-}" = "--fail-closed" ] && FAIL_CLOSED=1
 
 failed=0
+info() { printf 'INFO  %s\n' "$*"; }
+hint() { printf '      -> %s\n' "$*"; }
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() {
 	printf 'FAIL  %s\n' "$*"
@@ -97,6 +99,60 @@ in_ns ip route add default via "$GW"
 mkdir -p "/etc/netns/$NS"
 echo "nameserver $GW" >"/etc/netns/$NS/resolv.conf"
 sleep 2
+
+echo "== the uplink (what this network does)"
+conn=$(nmcli -g GENERAL.CONNECTION device show "$UPLINK")
+addr=$(nmcli -g IP4.ADDRESS device show "$UPLINK" | head -1)
+gwy=$(nmcli -g IP4.GATEWAY device show "$UPLINK")
+dns=$(nmcli -g IP4.DNS device show "$UPLINK" | head -1)
+signal=$(nmcli -t -f IN-USE,SIGNAL device wifi list ifname "$UPLINK" --rescan no 2>/dev/null | sed -n 's/^\*://p' | head -1)
+info "$UPLINK: ${conn:-not joined} ${signal:+(signal $signal%)}, address ${addr:-none}, gateway ${gwy:-none}, DNS ${dns:-none}"
+[ -z "$addr" ] && hint "not joined: join a network on didban's page (http://$GW:9465) or the setup Wi-Fi"
+if [ -n "$gwy" ]; then
+	if ping -c2 -W2 -q -I "$UPLINK" "$gwy" >/dev/null 2>&1; then info "the gateway answers ping"; else info "the gateway does not answer ping (many hotels block it; not an error by itself)"; fi
+fi
+code=$(curl -s -m 8 --interface "$UPLINK" -o /dev/null -w '%{http_code}' http://connectivitycheck.gstatic.com/generate_204)
+apple=$(curl -s -m 8 --interface "$UPLINK" http://captive.apple.com/hotspot-detect.html | grep -c Success)
+if [ "$code" = 204 ] || [ "$apple" -gt 0 ]; then
+	info "open internet on the uplink (no captive portal)"
+elif [ "$code" = 000 ]; then
+	info "the uplink reaches nothing on the internet"
+	hint "no internet on this network, or it is down; try another network"
+else
+	info "a captive portal is in the way (answer $code)"
+	hint "open the portal window on didban's page (http://$GW:9465), then the login page in a browser"
+fi
+if [ -n "$dns" ]; then
+	fwd=$(python3 -I - "$dns" <<'PY' 2>/dev/null
+import socket, struct, sys
+q = struct.pack(">HHHHHH", 7, 0x0100, 1, 0, 0, 0) + b"\x03www\x07youtube\x03com\x00\x00\x01\x00\x01"
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(5); s.sendto(q, (sys.argv[1], 53))
+d = s.recv(512); print(".".join(map(str, d[-4:])) if struct.unpack(">H", d[6:8])[0] else "none")
+PY
+	)
+	case "$fwd" in
+	"") info "the uplink's DNS does not answer" ;;
+	10.10.34.*) info "the uplink's DNS forges filtered names ($fwd): an Iranian network; the LAN never uses it" ;;
+	*) info "the uplink's DNS answers ($fwd)" ;;
+	esac
+fi
+if [ "$(timedatectl show -p NTPSynchronized --value)" = yes ]; then info "the clock is synced ($(date -u '+%F %T') UTC)"; else
+	info "the clock is NOT synced ($(date -u '+%F %T') UTC)"
+	hint "NTP is blocked or the portal is not passed yet; a clock far off breaks the tunnel's TLS"
+fi
+if [ -n "${TRAVEL_CLASH_SECRET:-}" ]; then
+	curl -s -m 5 -H "Authorization: Bearer $TRAVEL_CLASH_SECRET" http://127.0.0.1:9099/proxies | python3 -I -c '
+import json, sys
+p = json.load(sys.stdin)["proxies"]
+print("INFO  the tunnel uses", p.get("proxy", {}).get("now", "?"))
+for n, v in sorted(p.items()):
+    if v.get("type") in ("Hysteria2", "Trojan", "VLESS", "Shadowsocks", "TUIC", "Hysteria"):
+        h = v.get("history") or []
+        d = h[-1].get("delay", 0) if h else 0
+        print("INFO    %-14s %-10s %s" % (n, v["type"], "%d ms" % d if d else "NO ANSWER"))
+' 2>/dev/null || info "the tunnel's API does not answer (is pasadizo-travel running?)"
+	hint "Hysteria2 is UDP, Trojan and VLESS are TCP; only Hysteria2 down means UDP is blocked here"
+fi
 
 echo "== services"
 for unit in travel-policy pasadizo-travel didban NetworkManager nftables; do

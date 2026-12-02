@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -386,8 +387,16 @@ func (m *Manager) EndPortal(ctx context.Context) {
 	slog.InfoContext(ctx, "portal window closed")
 }
 
-// Host is the System of a Linux host: iw for the stations, ip for the rule.
-type Host struct{}
+// Host is the System of a Linux host: iw for the stations, ip for the rule,
+// and nft for the portal's DNS. Uplink is the uplink's interface, whose
+// resolver the LAN asks while the portal is open.
+type Host struct {
+	Uplink string
+}
+
+// portalDNSChain is the firewall's chain (travel-firewall.nft) that holds the
+// portal's DNS redirect; it is empty while the portal is closed.
+const portalDNSChain = "portal-dns"
 
 // Stations counts "Station" entries in iw's station dump.
 func (Host) Stations(ctx context.Context, iface string) (int, error) {
@@ -408,9 +417,15 @@ func (Host) Stations(ctx context.Context, iface string) (int, error) {
 	return n, nil
 }
 
-// PortalRule runs `ip rule add|del`. Removing a rule that is not there is not
-// an error.
-func (Host) PortalRule(ctx context.Context, on bool, subnet, iif string, pref int) error {
+// PortalRule runs `ip rule add|del`, and sends the LAN's DNS to the uplink's
+// resolver while the rule is on: before a hotel's login page is passed the
+// tunnel is down, so the house's DNS cannot answer and no page could open.
+// Removing a rule that is not there is not an error.
+func (h Host) PortalRule(ctx context.Context, on bool, subnet, iif string, pref int) error {
+	if err := h.portalDNS(ctx, on, subnet, iif); err != nil {
+		return err
+	}
+
 	args := []string{"rule", "del", "pref", strconv.Itoa(pref)}
 	if on {
 		args = []string{"rule", "add", "from", subnet, "iif", iif, "lookup", "main", "pref", strconv.Itoa(pref)}
@@ -422,4 +437,60 @@ func (Host) PortalRule(ctx context.Context, on bool, subnet, iif string, pref in
 	}
 
 	return nil
+}
+
+// portalDNS empties the firewall's portal-dns chain and, when on, adds one
+// rule to it that sends the LAN's DNS (UDP and TCP port 53) to the uplink's
+// first resolver, or to its gateway when DHCP named none. A host without the
+// chain (no travel firewall) is left as it is.
+func (h Host) portalDNS(ctx context.Context, on bool, subnet, iif string) error {
+	if err := exec.CommandContext(ctx, "nft", "flush", "chain", "inet", "travel", portalDNSChain).Run(); err != nil {
+		slog.DebugContext(ctx, "no portal-dns chain", "err", err)
+
+		return nil
+	}
+
+	if !on || h.Uplink == "" {
+		return nil
+	}
+
+	resolver, err := h.uplinkResolver(ctx)
+	if err != nil {
+		return err
+	}
+
+	out, err := exec.CommandContext(ctx, "nft", "add", "rule", "inet", "travel", portalDNSChain, //nolint:gosec // every argument is a checked address or comes from the config file.
+		"iifname", iif, "ip", "saddr", subnet, "meta", "l4proto", "{", "udp,", "tcp", "}", "th", "dport", "53",
+		"dnat", "ip", "to", resolver.String()).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("nft portal dns: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+
+	slog.InfoContext(ctx, "portal DNS goes to the uplink's resolver", "resolver", resolver)
+
+	return nil
+}
+
+// uplinkResolver is the uplink's first IPv4 DNS server, else its gateway.
+func (h Host) uplinkResolver(ctx context.Context) (netip.Addr, error) {
+	out, err := exec.CommandContext(ctx, "nmcli", "-g", "IP4.DNS,IP4.GATEWAY", "device", "show", h.Uplink).Output() //nolint:gosec // iface comes from the config file.
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("nmcli device show %s: %w", h.Uplink, err)
+	}
+
+	return PickResolver(string(out))
+}
+
+// PickResolver reads `nmcli -g IP4.DNS,IP4.GATEWAY` output: the first line
+// lists the DNS servers ("a | b"), the second the gateway.
+func PickResolver(out string) (netip.Addr, error) {
+	for line := range strings.SplitSeq(out, "\n") {
+		for field := range strings.SplitSeq(line, "|") {
+			if a, err := netip.ParseAddr(strings.TrimSpace(field)); err == nil && a.Is4() {
+				return a, nil
+			}
+		}
+	}
+
+	return netip.Addr{}, errors.New("the uplink has no DNS server and no gateway")
 }

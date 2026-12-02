@@ -1,0 +1,18 @@
+# DietPi keeps /var/log in RAM, so the journal is lost at every reboot and a
+# crash or a power cut on the road leaves nothing to read. This puts a
+# directory on the SD card at /var/log/journal before journald moves its
+# logs there (journald-travel.conf caps it at 32 MB).
+[Unit]
+Description=The journal on the SD card (/var/log is in RAM)
+After=var-log.mount
+Before=systemd-journal-flush.service
+RequiresMountsFor=/var/lib
+
+[Mount]
+What=/var/lib/travel-journal
+Where=/var/log/journal
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target

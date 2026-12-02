@@ -104,6 +104,16 @@ install -m 0644 "$tmp/nftables.conf" /etc/nftables.conf
 systemctl enable nftables
 systemctl restart nftables
 
+step "logs that survive a reboot"
+install -d -m 2755 -g systemd-journal /var/lib/travel-journal
+install -m 0644 "$HERE/var-log-journal.mount" /etc/systemd/system/
+install -d -m 0755 /etc/systemd/journald.conf.d
+install -m 0644 "$HERE/journald-travel.conf" /etc/systemd/journald.conf.d/travel.conf
+systemctl daemon-reload
+systemctl enable --now var-log-journal.mount
+systemctl restart systemd-journald
+journalctl --flush
+
 step "accounts"
 # DietPi's own login keeps its SSH keys but loses its password: it has
 # passwordless sudo, and SSH takes keys only.

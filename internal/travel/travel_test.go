@@ -223,3 +223,22 @@ func TestWeakSignalIsReported(t *testing.T) {
 		t.Errorf("signal %d weak %v", s.Signal, s.Weak)
 	}
 }
+
+func TestPickResolverPrefersDNSThenGateway(t *testing.T) {
+	t.Parallel()
+
+	for out, want := range map[string]string{
+		"192.168.1.1 | 8.8.8.8\n192.168.1.254\n": "192.168.1.1",
+		"fe80::1 | 10.0.0.53\n10.0.0.1\n":        "10.0.0.53",
+		"\n172.20.10.1\n":                        "172.20.10.1",
+	} {
+		got, err := travel.PickResolver(out)
+		if err != nil || got.String() != want {
+			t.Errorf("PickResolver(%q) = %v, %v; want %s", out, got, err, want)
+		}
+	}
+
+	if _, err := travel.PickResolver("\n\n"); err == nil {
+		t.Error("no address was accepted")
+	}
+}

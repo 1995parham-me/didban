@@ -44,6 +44,17 @@ table inet travel {
 		type filter hook output priority filter; policy accept;
 	}
 
+	# The portal mode's DNS: didban puts one rule here while the portal is
+	# open, sending the LAN's DNS to the uplink's resolver (the tunnel is down
+	# until the login page is passed), and empties it when the portal closes.
+	chain portal-dns {
+	}
+
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		jump portal-dns
+	}
+
 	chain postrouting {
 		type nat hook postrouting priority srcnat; policy accept;
 		oifname $UPLINK ip saddr $LAN masquerade comment "the portal mode: a captive portal sees the node's address"

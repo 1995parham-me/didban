@@ -79,7 +79,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 			return err
 		}
 
-		web.travel = travel.New(cfg.Travel, nmcli.New(nmcli.Exec), travel.Host{})
+		web.travel = travel.New(cfg.Travel, nmcli.New(nmcli.Exec), travel.Host{Uplink: cfg.Travel.Uplink})
 		go web.travel.Run(ctx)
 	}
 
