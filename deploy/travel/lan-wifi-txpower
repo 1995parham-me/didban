@@ -1,0 +1,17 @@
+#!/bin/sh
+# NetworkManager dispatcher hook: when the LAN's access point comes up, lower
+# its transmit power. A travel node serves one room, and 10 dBm (a tenth of
+# the 20 dBm default) is enough there and saves power.
+# Installed as /etc/NetworkManager/dispatcher.d/50-lan-wifi-txpower.
+# Settings: TRAVEL_LAN_WIFI_IFACE and TRAVEL_LAN_WIFI_TXPOWER_MBM (mBm,
+# 1000 = 10 dBm) in /etc/didban/travel.env.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# shellcheck source=/dev/null
+[ -r /etc/didban/travel.env ] && . /etc/didban/travel.env
+
+[ "${1:-}" = "${TRAVEL_LAN_WIFI_IFACE:-wlan1}" ] || exit 0
+[ "${2:-}" = up ] || exit 0
+
+iw dev "$1" set txpower fixed "${TRAVEL_LAN_WIFI_TXPOWER_MBM:-1000}"

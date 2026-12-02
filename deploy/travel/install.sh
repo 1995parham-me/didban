@@ -140,6 +140,23 @@ if [ -n "${TRAVEL_UPLINK_SSID:-}" ]; then
 	profile "$TRAVEL_UPLINK_SSID" "${args[@]}"
 fi
 
+step "radio: country, power"
+# The regulatory domain decides the country code an access point broadcasts
+# in its beacons; it is TRAVEL_WIFI_COUNTRY (Spain by default), never Iran.
+# 5 GHz channel 36 is allowed in ES.
+country="${TRAVEL_WIFI_COUNTRY:-ES}"
+printf 'options cfg80211 ieee80211_regdom=%s\n' "$country" >/etc/modprobe.d/cfg80211-regdom.conf
+/usr/sbin/iw reg set "$country"
+# The LAN access point sends at 10 dBm (lan-wifi-txpower), and the uplink
+# uses Wi-Fi power saving (wifi.powersave=3).
+install -d -m 0755 /etc/NetworkManager/dispatcher.d
+install -m 0755 "$HERE/lan-wifi-txpower" /etc/NetworkManager/dispatcher.d/50-lan-wifi-txpower
+# Bluetooth is not used: off in the firmware and its services stopped.
+config=/boot/firmware/config.txt
+[ -f "$config" ] || config=/boot/config.txt
+grep -q '^dtoverlay=disable-bt' "$config" || printf 'dtoverlay=disable-bt\n' >>"$config"
+systemctl disable --now hciuart bluetooth 2>/dev/null || true
+
 step "ifupdown keeps only the loopback from the next boot"
 if [ ! -e /etc/network/interfaces.before-travel ]; then
 	cp -a /etc/network/interfaces /etc/network/interfaces.before-travel
