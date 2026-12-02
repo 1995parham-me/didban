@@ -410,7 +410,11 @@ function renderTravel(t) {
     });
     const forget = el("button", { class: "button small", type: "button" }, "forget");
     forget.addEventListener("click", () => { if (confirm(`Forget ${n.ssid}?`)) act(() => send("DELETE", `api/travel/networks/${n.uuid}`), "forgotten"); });
-    return el("li", {}, el("span", { class: "name grow" }, n.ssid), prio, join, forget);
+    // A trusted network is the phone's own hotspot: its gateway (the phone)
+    // may use this page and the app with the token.
+    const trust = el("button", { class: "button small", type: "button", title: "Trust this network's gateway (your phone's hotspot) with the token" }, n.trusted ? "trusted" : "trust");
+    trust.addEventListener("click", () => act(() => send("PUT", `api/travel/networks/${n.uuid}/trusted`, { trusted: !n.trusted }), n.trusted ? "no longer trusted" : "trusted"));
+    return el("li", {}, el("span", { class: "name grow" }, n.ssid), trust, prio, join, forget);
   });
   $("trv-saved").replaceChildren(...(rows.length ? rows : [el("li", { class: "empty" }, "No saved network. Add your phone's hotspot below.")]));
 }

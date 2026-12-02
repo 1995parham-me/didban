@@ -2,6 +2,8 @@ package travel_test
 
 import (
 	"context"
+	"net/netip"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -62,6 +64,13 @@ func (f *fakeNM) Device(_ context.Context, iface string) (nmcli.Device, error) {
 type fakeSys struct {
 	stations int
 	rules    []bool
+	gateways []netip.Addr
+}
+
+func (f *fakeSys) TrustGateway(_ context.Context, a netip.Addr) error {
+	f.gateways = append(f.gateways, a)
+
+	return nil
 }
 
 func (f *fakeSys) Stations(context.Context, string) (int, error) { return f.stations, nil }
@@ -240,5 +249,52 @@ func TestPickResolverPrefersDNSThenGateway(t *testing.T) {
 
 	if _, err := travel.PickResolver("\n\n"); err == nil {
 		t.Error("no address was accepted")
+	}
+}
+
+func TestTrustedUplinkLetsItsGatewayIn(t *testing.T) {
+	t.Parallel()
+
+	c := cfg()
+	c.TrustFile = filepath.Join(t.TempDir(), "trusted.json")
+	nm := &fakeNM{
+		dev:   nmcli.Device{State: "100 (connected)", Connection: "Phone", Gateway: "172.20.10.1"},
+		saved: []nmcli.Network{{UUID: "u1", SSID: "Phone", Active: true}, {UUID: "u2", SSID: "Hotel"}},
+	}
+	sys := &fakeSys{}
+	m := travel.New(c, nm, sys)
+
+	m.Step(t.Context(), time.Now())
+
+	if m.State().TrustedUplink || m.TrustedGateway().IsValid() {
+		t.Fatal("an unmarked uplink was trusted")
+	}
+
+	if err := m.SetTrusted(t.Context(), "u1", true); err != nil {
+		t.Fatal(err)
+	}
+
+	m.Step(t.Context(), time.Now())
+
+	if s := m.State(); !s.TrustedUplink || !s.Saved[0].Trusted || s.Saved[1].Trusted || m.TrustedGateway().String() != "172.20.10.1" {
+		t.Errorf("trusted %v, saved %+v, gateway %v", s.TrustedUplink, s.Saved, m.TrustedGateway())
+	}
+
+	// The mark survives a restart through the trust file.
+	again := travel.New(c, nm, &fakeSys{})
+	again.Step(t.Context(), time.Now())
+
+	if !again.State().TrustedUplink {
+		t.Error("the trust file was not read")
+	}
+
+	if err := m.SetTrusted(t.Context(), "u1", false); err != nil {
+		t.Fatal(err)
+	}
+
+	m.Step(t.Context(), time.Now())
+
+	if m.TrustedGateway().IsValid() || sys.gateways[len(sys.gateways)-1].IsValid() {
+		t.Errorf("the gateway stayed trusted: %v", sys.gateways)
 	}
 }

@@ -66,6 +66,16 @@ type Travel struct {
 	// LED2 blinks.
 	LeasesDir  string `json:"leases_dir"  koanf:"leases_dir"`
 	WeakSignal int    `json:"weak_signal" koanf:"weak_signal"`
+	// TrustedUplinks are uplink SSIDs (a phone's own hotspot) whose gateway,
+	// the phone, may use the page and the API with Token from the uplink;
+	// TrustFile keeps the ones marked on the page or in the app. Every
+	// other uplink is somebody else's network and reaches nothing.
+	TrustedUplinks []string `json:"trusted_uplinks" koanf:"trusted_uplinks"`
+	TrustFile      string   `json:"trust_file"      koanf:"trust_file"`
+	Token          string   `json:"-"               koanf:"token"`
+	// SelfTest is the travel-selftest script that POST /api/travel/selftest
+	// runs.
+	SelfTest string `json:"self_test" koanf:"self_test"`
 }
 
 // OLED is the 128×64 SSD1306 on SPI: the port and the data/command and reset
@@ -206,6 +216,7 @@ func Default() Config {
 			FallbackAfter: time.Minute, Retry: 3 * time.Minute, Poll: 5 * time.Second,
 			Allow:     []string{"127.0.0.0/8", "10.81.0.0/24", "10.82.0.0/24"},
 			LeasesDir: "/var/lib/NetworkManager", WeakSignal: 40,
+			TrustFile: "/var/lib/didban/trusted-uplinks.json", SelfTest: "/usr/local/sbin/travel-selftest",
 		},
 	}
 }

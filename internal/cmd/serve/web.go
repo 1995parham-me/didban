@@ -76,7 +76,9 @@ type server struct {
 	beeping sync.Mutex
 	tunnel  *tunnel.Watcher // nil when the tunnel is not configured
 	travel  *travel.Manager // nil when the node is not a travel node
-	oled    bool
+
+	selfTest sync.Mutex // one travel-selftest run at a time
+	oled     bool
 	// page is the OLED screen the joystick chose: 0 is the first.
 	page atomic.Int32
 	// ledState and led2State are LED1's and LED2's pattern names; empty

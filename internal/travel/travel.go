@@ -56,6 +56,9 @@ type System interface {
 	// PortalRule adds (on) or removes (off) the rule that sends subnet from
 	// iif to the main table at pref.
 	PortalRule(ctx context.Context, on bool, subnet, iif string, pref int) error
+	// TrustGateway lets addr (a trusted uplink's gateway, the phone) reach
+	// the page through the firewall; the zero Addr lets nobody.
+	TrustGateway(ctx context.Context, addr netip.Addr) error
 }
 
 // Client is a device with a DHCP lease on the LAN or the setup network.
@@ -81,7 +84,10 @@ type State struct {
 	SetupAddr   string          `json:"setup_address"`
 	LANAddr     string          `json:"lan_address"`
 	PortalUntil *time.Time      `json:"portal_until,omitempty"`
-	Error       string          `json:"error,omitempty"`
+	// TrustedUplink is true while the uplink is a trusted network, whose
+	// gateway may use the page with the token.
+	TrustedUplink bool   `json:"trusted_uplink"`
+	Error         string `json:"error,omitempty"`
 }
 
 // Address is the address to show for reaching the page from where a person
@@ -118,6 +124,9 @@ type Manager struct {
 	lastTry    time.Time // the setup network last stepped down
 	portal     *time.Timer
 	portalEnd  time.Time
+	trusted    map[string]bool // trusted uplink SSIDs
+	gateway    netip.Addr      // the trusted uplink's gateway the firewall lets in
+	gatewaySet bool            // gateway was handed to the firewall at least once
 }
 
 // New returns a Manager. Call Run to start it.
@@ -127,7 +136,8 @@ func New(cfg config.Travel, nm NetworkManager, sys System) *Manager {
 	return &Manager{
 		cfg: cfg, nm: nm, sys: sys,
 		lastUp: now, searchFrom: now, lastTry: now,
-		state: State{Mode: ModeSearching, SetupSSID: cfg.SetupConnection, SetupAddr: cfg.SetupAddress, LANAddr: cfg.LANAddress},
+		state:   State{Mode: ModeSearching, SetupSSID: cfg.SetupConnection, SetupAddr: cfg.SetupAddress, LANAddr: cfg.LANAddress},
+		trusted: loadTrust(cfg),
 	}
 }
 
@@ -189,6 +199,8 @@ func (m *Manager) Step(ctx context.Context, now time.Time) {
 	if err = errors.Join(err, sErr); err != nil {
 		m.state.Error = err.Error()
 	}
+
+	m.applyTrust(ctx, up.Connected() && !setupUp)
 
 	switch {
 	case up.Connected() && !setupUp:

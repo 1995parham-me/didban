@@ -65,6 +65,9 @@ type Network struct {
 	SSID     string `json:"ssid"`
 	Priority int    `json:"priority"`
 	Active   bool   `json:"active"`
+	// Trusted is didban's mark, not NetworkManager's: the network is a
+	// trusted uplink (see config.Travel.TrustedUplinks).
+	Trusted bool `json:"trusted"`
 }
 
 // Seen is one network a scan found.

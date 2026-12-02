@@ -81,7 +81,13 @@ step "didban"
 install -m 0755 "$DIDBAN" /usr/local/bin/didban
 install -d -m 0755 /etc/didban
 install -m 0644 "$HERE/didban.toml" /etc/didban/didban.toml
-printf 'DIDBAN_TUNNEL__SECRET=%s\n' "$TRAVEL_CLASH_SECRET" >/etc/didban/didban.env
+{
+	printf 'DIDBAN_TUNNEL__SECRET=%s\n' "$TRAVEL_CLASH_SECRET"
+	# The token the phone of a trusted hotspot sends (the didban-droid app).
+	if [ -n "${TRAVEL_DIDBAN_TOKEN:-}" ]; then
+		printf 'DIDBAN_TRAVEL__TOKEN=%s\n' "$TRAVEL_DIDBAN_TOKEN"
+	fi
+} >/etc/didban/didban.env
 chmod 600 /etc/didban/didban.env
 
 if [ -n "$CHECK" ]; then

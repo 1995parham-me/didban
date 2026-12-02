@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestAllowOnlyLetsTheLANInAndKeepsTheUplinkOut(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := allowOnly(allow, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	h := allowOnly(allow, "", nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 
 	for addr, want := range map[string]int{
 		"10.81.0.23:51000":     http.StatusNoContent,
@@ -121,5 +122,39 @@ func TestTravelScreenInvertsSetupAndPortal(t *testing.T) {
 
 	if lightUp(t, travelScreen(now, joined, &tunnel.Snapshot{At: now}, "")) <= normal-200 {
 		t.Error("a dead tunnel is not shown")
+	}
+}
+
+func TestTrustedGatewayNeedsTheToken(t *testing.T) {
+	t.Parallel()
+
+	allow, err := parseAllow([]string{"10.81.0.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	phone := netip.MustParseAddr("172.20.10.1")
+	h := allowOnly(allow, "s3cret-token", func() netip.Addr { return phone }, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+
+	for _, tc := range []struct {
+		addr, auth string
+		want       int
+	}{
+		{"172.20.10.1:4000", "Bearer s3cret-token", http.StatusNoContent},
+		{"172.20.10.1:4000", "Bearer wrong", http.StatusForbidden},
+		{"172.20.10.1:4000", "", http.StatusForbidden},
+		{"172.20.10.5:4000", "Bearer s3cret-token", http.StatusForbidden},
+		{"10.81.0.9:4000", "", http.StatusNoContent},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/travel", nil)
+		r.RemoteAddr = tc.addr
+		r.Header.Set("Authorization", tc.auth)
+		w := httptest.NewRecorder()
+
+		h.ServeHTTP(w, r)
+
+		if w.Code != tc.want {
+			t.Errorf("%s %q: got %d, want %d", tc.addr, tc.auth, w.Code, tc.want)
+		}
 	}
 }

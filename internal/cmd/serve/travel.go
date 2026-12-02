@@ -1,13 +1,18 @@
 package serve
 
 import (
+	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"net"
 	"net/http"
 	"net/netip"
+	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/1995parham-me/didban/internal/travel"
@@ -44,6 +49,77 @@ func (s *server) travelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/travel/networks/{uuid}", s.travelForget)
 	mux.HandleFunc("POST /api/travel/portal", s.travelPortal)
 	mux.HandleFunc("DELETE /api/travel/portal", s.travelEndPortal)
+	mux.HandleFunc("PUT /api/travel/networks/{uuid}/trusted", s.travelTrust)
+	mux.HandleFunc("POST /api/travel/selftest", s.travelSelfTest)
+}
+
+// trustRequest is the body of PUT /api/travel/networks/{uuid}/trusted.
+type trustRequest struct {
+	Trusted bool `json:"trusted"`
+}
+
+// selfTestRequest is the body of POST /api/travel/selftest.
+type selfTestRequest struct {
+	FailClosed bool `json:"fail_closed"`
+}
+
+// selfTestTimeout bounds one travel-selftest run (the fail-closed part stops
+// the tunnel and waits for it to come back).
+const selfTestTimeout = 4 * time.Minute
+
+func (s *server) travelTrust(w http.ResponseWriter, r *http.Request) {
+	id, ok := profileID(w, r)
+	if !ok {
+		return
+	}
+
+	var req trustRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+
+	if err := s.travel.SetTrusted(r.Context(), id, req.Trusted); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// travelSelfTest runs travel-selftest and answers its output and whether
+// every check passed. One run at a time.
+func (s *server) travelSelfTest(w http.ResponseWriter, r *http.Request) {
+	var req selfTestRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+
+	if !s.selfTest.TryLock() {
+		http.Error(w, "a self-test is already running", http.StatusConflict)
+
+		return
+	}
+	defer s.selfTest.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), selfTestTimeout)
+	defer cancel()
+
+	args := []string{}
+	if req.FailClosed {
+		args = append(args, "--fail-closed")
+	}
+
+	out, err := exec.CommandContext(ctx, s.cfg.Travel.SelfTest, args...).CombinedOutput() //nolint:gosec // the script comes from the config file.
+
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		http.Error(w, fmt.Sprintf("self-test: %v", err), http.StatusInternalServerError)
+
+		return
+	}
+
+	writeJSON(w, map[string]any{"ok": err == nil, "output": string(out)})
 }
 
 func (s *server) travelState(w http.ResponseWriter, _ *http.Request) {
@@ -179,8 +255,10 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 // allowOnly answers 403 to a client outside the allowed networks. On the
 // travel node the uplink is someone else's network (a hotel, a café), and
-// nobody there may read or change the node.
-func allowOnly(allow []netip.Prefix, h http.Handler) http.Handler {
+// nobody there may read or change the node. The one exception is the
+// gateway of a trusted uplink (the phone whose hotspot the node joined),
+// which gets in with the token; gateway returns it, or the zero Addr.
+func allowOnly(allow []netip.Prefix, token string, gateway func() netip.Addr, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {
@@ -198,10 +276,25 @@ func allowOnly(allow []netip.Prefix, h http.Handler) http.Handler {
 					return
 				}
 			}
+
+			if token != "" && gateway != nil {
+				if gw := gateway(); gw.IsValid() && gw == addr && bearer(r, token) {
+					h.ServeHTTP(w, r)
+
+					return
+				}
+			}
 		}
 
 		http.Error(w, "forbidden", http.StatusForbidden)
 	})
+}
+
+// bearer reports whether r carries "Authorization: Bearer token".
+func bearer(r *http.Request, token string) bool {
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+
+	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
 }
 
 // parseAllow reads the allowed networks; a bad entry is an error.

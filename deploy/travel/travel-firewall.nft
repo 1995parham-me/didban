@@ -21,6 +21,13 @@ table inet travel {
 	# counter stays at 0; travel-selftest checks it.
 	counter lan-to-uplink {}
 
+	# The gateway of a trusted uplink (the phone whose hotspot the node
+	# joined), which didban puts here, or nobody. It reaches didban's page
+	# and API, which want the token from it.
+	set phone {
+		type ipv4_addr
+	}
+
 	chain input {
 		type filter hook input priority filter; policy drop;
 		iif lo accept
@@ -30,6 +37,7 @@ table inet travel {
 		iifname $UPLINK ip saddr $SETUP accept comment "the setup network, while the radio is its access point"
 		iifname $UPLINK udp sport 67 udp dport 68 accept comment "DHCP answers to the uplink"
 		iifname $UPLINK ip saddr $SSH_FROM tcp dport 22 accept comment "SSH from the house"
+		iifname $UPLINK ip saddr @phone tcp dport 9465 accept comment "didban for the phone of a trusted hotspot"
 	}
 
 	chain forward {

@@ -85,7 +85,7 @@ func run(ctx context.Context, cmd *cli.Command) error {
 
 	handler := web.handler()
 	if web.travel != nil {
-		handler = allowOnly(allow, handler)
+		handler = allowOnly(allow, cfg.Travel.Token, web.travel.TrustedGateway, handler)
 	}
 
 	done := startOutputs(ctx, cfg, web)
