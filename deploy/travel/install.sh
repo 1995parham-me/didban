@@ -3,7 +3,7 @@
 # root on the Pi, from this directory:
 #
 #   sudo ./install.sh --pasadizo pasadizo-<version>-linux-arm64.tar.gz \
-#       --didban ./didban
+#       --didban ./didban [--check ./pasadizo-check]
 #
 # Before it runs, /etc/didban/travel.env must exist (see travel.env.example).
 #
@@ -20,15 +20,16 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ENV=/etc/didban/travel.env
 
 usage() {
-	echo "usage: $0 --pasadizo <archive.tar.gz> --didban <binary>" >&2
+	echo "usage: $0 --pasadizo <archive.tar.gz> --didban <binary> [--check <pasadizo-check binary>]" >&2
 	exit 2
 }
 
-PASADIZO="" DIDBAN=""
+PASADIZO="" DIDBAN="" CHECK=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--pasadizo) PASADIZO="${2:-}" && shift 2 ;;
 	--didban) DIDBAN="${2:-}" && shift 2 ;;
+	--check) CHECK="${2:-}" && shift 2 ;;
 	*) usage ;;
 	esac
 done
@@ -82,6 +83,15 @@ install -d -m 0755 /etc/didban
 install -m 0644 "$HERE/didban.toml" /etc/didban/didban.toml
 printf 'DIDBAN_TUNNEL__SECRET=%s\n' "$TRAVEL_CLASH_SECRET" >/etc/didban/didban.env
 chmod 600 /etc/didban/didban.env
+
+if [ -n "$CHECK" ]; then
+	step "pasadizo-check (the page at http://10.81.0.1:8444)"
+	install -m 0755 "$CHECK" /usr/local/bin/pasadizo-check
+	install -m 0644 "$HERE/pasadizo-check.service" /etc/systemd/system/
+	systemctl daemon-reload
+	systemctl enable --now pasadizo-check
+	systemctl restart pasadizo-check
+fi
 
 step "units"
 install -m 0755 "$HERE/travel-routes" /usr/local/sbin/travel-routes

@@ -218,7 +218,8 @@ How it behaves:
 - **Fail-closed.** The LAN is policy-routed into the tunnel's TUN only (`travel-routes`), with an `unreachable` default behind it, so nothing from the LAN leaves over the uplink in the clear when the tunnel is down. DNS goes through Pasadizo too: NetworkManager's dnsmasq asks Pasadizo's `dns-in`, a client that asks another server is answered by Pasadizo, and Pasadizo asks the house's DNS (`TRAVEL_HOME_DNS`, over TCP: UDP did not pass the SOCKS hop into the gateway) through the tunnel, so names resolve exactly as at home. Only the home server's own names are resolved by the uplink's DNS, to reach it.
 - **Portal mode.** A hotel or café login page cannot load through the tunnel. The page's *Portal 5 min* button adds an ip rule that lets the LAN go straight out for up to 15 minutes; it closes by itself.
 - **Access.** The page answers only the LAN, the setup network and the Pi; nobody on the uplink can open it.
-- **Radio.** The regulatory domain is `TRAVEL_WIFI_COUNTRY` (Spain by default), so the access points broadcast that country code in their beacons and nothing on the air points to where the node is. For power, the LAN access point sends at 10 dBm (`TRAVEL_LAN_WIFI_TXPOWER_MBM`, a NetworkManager dispatcher hook), the uplink uses Wi-Fi power saving, and Bluetooth is off.
+- **Pasadizo Check.** With `--check <binary>` the installer adds [Pasadizo Check](https://github.com/pasadizo-net/check) at `http://10.81.0.1:8444`, the page and its backend on the LAN (`pasadizo-check.service`). Without a certificate it skips the TLS and HTTP/2 checks; it measures each client's own TCP stack, latency and packet size, and the page's exit, WebRTC, time-zone and language checks go through the tunnel. The public instance is <https://safe.hatchup.capital>.
+- **Radio.** The regulatory domain is `TRAVEL_WIFI_COUNTRY` (Spain by default), so nothing on the air points to where the node is; with NetworkManager's access point the beacon carries no country element at all (checked from another machine's scan, 2026-12-02). For power, the uplink uses Wi-Fi power saving, Bluetooth is off, and a NetworkManager dispatcher hook asks the LAN access point for 10 dBm (`TRAVEL_LAN_WIFI_TXPOWER_MBM`); the RTL88x2BU's `rtw88` driver accepts the request but keeps 20 dBm, so it saves power only with a driver that honours it.
 
 ### Install
 
@@ -226,7 +227,7 @@ How it behaves:
 
 1. Start from DietPi (or Debian) on the Pi with SSH, an apt mirror that works where the Pi is, and `dtparam=spi=on` and `dtparam=i2c_arm=on` in `config.txt`.
 2. Write `/etc/didban/travel.env` from `travel.env.example`: the home server's names and the `travel` user's credentials, the LAN and setup Wi-Fi names and keys, and optionally the first uplink (for example the phone's hotspot). The credentials stay out of this repository.
-3. Copy `deploy/travel/`, a didban `linux/arm64` build (`just build-pi`), a Pasadizo `linux-arm64` release archive to the Pi, and run `sudo ./install.sh --pasadizo <archive> --didban ./didban`.
+3. Copy `deploy/travel/`, a didban `linux/arm64` build (`just build-pi`), a Pasadizo `linux-arm64` release archive (and, for the check page, a `pasadizo-check` `linux/arm64` build) to the Pi, and run `sudo ./install.sh --pasadizo <archive> --didban ./didban [--check ./pasadizo-check]`.
 4. Unplug eth0 from any network with its own DHCP server, then reboot. From then on NetworkManager owns eth0, wlan0 and the bridge, and eth0 hands out `10.81.0.0/24`.
 
 The installer is safe to run again; it replaces every file and every NetworkManager profile it owns.

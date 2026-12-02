@@ -1,0 +1,28 @@
+[Unit]
+Description=Pasadizo Check on the travel node's LAN (page and API at http://10.81.0.1:8444)
+Documentation=https://github.com/pasadizo-net/check
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+
+[Service]
+# Plaintext on the LAN (no certificate for a private address): the TLS and
+# HTTP/2 checks are skipped; the client's TCP stack, latency and MTU are
+# measured, and the exit, WebRTC, time zone and language checks run through
+# the tunnel against public services.
+ExecStart=/usr/local/bin/pasadizo-check serve
+Environment=PASADIZO_CHECK_HTTP__LISTEN=:8444
+Environment=PASADIZO_CHECK_HTTP__SERVE_PAGE=true
+Environment=PASADIZO_CHECK_HTTP3__ENABLED=false
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=100M
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
