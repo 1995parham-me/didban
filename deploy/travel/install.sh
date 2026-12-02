@@ -163,17 +163,18 @@ profile lan-eth0 type ethernet ifname eth0 \
 # The LAN's own Wi-Fi on the USB dongle; it comes up whenever the dongle is in.
 # 5 GHz: with the RTL88x2BU (rtw88_8822bu) on 2.4 GHz the access point came
 # up but sent no beacon that any scan saw (2026-12-02), and 5 GHz keeps the
-# LAN off the band of a 2.4 GHz hotspot uplink. WPA2 with CCMP only.
+# LAN off the band of a 2.4 GHz hotspot uplink. WPA2 with CCMP only, and no WPS (NetworkManager's access
+# point advertised it, found 2026-12-02).
 profile lan-wifi type wifi ifname "$TRAVEL_LAN_WIFI_IFACE" ssid "$TRAVEL_LAN_SSID" \
 	802-11-wireless.mode ap 802-11-wireless.band "${TRAVEL_LAN_WIFI_BAND:-a}" \
 	802-11-wireless.channel "${TRAVEL_LAN_WIFI_CHANNEL:-36}" \
 	wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$TRAVEL_LAN_PSK" \
-	wifi-sec.proto rsn wifi-sec.pairwise ccmp wifi-sec.group ccmp \
+	wifi-sec.proto rsn wifi-sec.pairwise ccmp wifi-sec.group ccmp wifi-sec.wps-method disabled \
 	connection.controller "$TRAVEL_LAN_BRIDGE" connection.port-type bridge connection.autoconnect yes
 # The setup network on the built-in radio; didban brings it up and down.
 profile didban-setup type wifi ifname "$TRAVEL_UPLINK_IFACE" ssid "$TRAVEL_SETUP_SSID" \
 	802-11-wireless.mode ap 802-11-wireless.band bg \
-	wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$TRAVEL_SETUP_PSK" \
+	wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$TRAVEL_SETUP_PSK" wifi-sec.wps-method disabled \
 	ipv4.method shared ipv4.addresses "$TRAVEL_SETUP_ADDRESS" ipv6.method disabled \
 	connection.autoconnect no
 if [ -n "${TRAVEL_UPLINK_SSID:-}" ]; then
